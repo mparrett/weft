@@ -281,6 +281,7 @@ function depotEl(a, G) {
   return e;
 }
 function paint(snap, G) {
+  setClock(snap);
   const L = layout(snap, G);
   for (const a of snap.agents) if (depotRow[a.id] != null) depotEl(a, G);
   for (const h of Object.values(L.heads)) { const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`; e.style.opacity = ""; }
@@ -378,6 +379,8 @@ async function transition(prev, next) {
     await sleep(500);
   }
   drawn = { snap: prev, G, dims: need };
+  // From here the board shows the newer time; leases on screen tick toward it.
+  setClock(next);
   const N = layout(next, G);
   for (const a of next.agents) if (depotRow[a.id] != null) depotEl(a, G);
   // 1. Facts settled since the last snapshot drive in and lift their columns.
@@ -432,8 +435,10 @@ function sameRows(before) {
 }
 
 // ---------- header ----------
+// Called before any car of a snapshot is drawn, so a lease's first tick
+// measures against that snapshot's time and not the page's load time.
+function setClock(s) { clockBase = { at: parseTime(s.at), wall: Date.now() }; }
 function summary(s) {
-  clockBase = { at: parseTime(s.at), wall: Date.now() };
   document.getElementById("meta").textContent = "snapshot " + s.at.replace("T", " ").replace(/\.\d+Z$/, " UTC");
   const sum = document.getElementById("sum"); sum.replaceChildren();
   const add = (n, text, cls) => { if (!n) return; sum.append(make("b", cls, n), " " + text + "  "); };
