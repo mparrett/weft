@@ -375,7 +375,10 @@ An `item` is the object `wv ls --json` prints. Each of its `waits` carries
 same `by`, `source`, `for_user` and `seen_by` as below. (An item's `makes`,
 like `wv who --json`, keeps the recording actor in `by` and names the adapter
 in `adapter`.) A page never has to
-look a fact up in `settled[]` to draw a car's progress.
+look a fact up in `settled[]` to draw a car's progress. An item being done
+carries `lease`: `holder`, `expires`, `ttl_seconds` (the item's lease
+length, the yardstick for how much is left) and `woken` when no event
+recorded it.
 
 - **`columns`** are the unmet facts some open item waits on, in the order they
   were first waited on. A met fact is not a column. `releases` is the number

@@ -31,7 +31,7 @@
   .road { position:absolute; background:var(--road); border-radius:12px; }
   /* Items: soft capsules with a stronger nose, pointing the way they travel. */
   .car { position:absolute; left:0; top:0; width:148px; height:36px; border-radius:12px 19px 19px 12px; z-index:3; will-change:transform;
-         background:color-mix(in srgb, var(--c, #888) 20%, var(--panel)); color:var(--ink); padding:3px 22px 3px 10px; overflow:hidden; }
+         background:color-mix(in srgb, var(--c, #888) 20%, var(--panel)); color:var(--ink); padding:2px 22px 4px 10px; overflow:hidden; }
   .car::after { content:""; position:absolute; right:0; top:0; bottom:0; width:16px; border-radius:0 19px 19px 0;
                 background:color-mix(in srgb, var(--c, #888) 55%, var(--panel)); }
   .car .t { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:16px; }
@@ -39,6 +39,11 @@
   .car .pips { position:absolute; right:20px; top:4px; display:flex; gap:2px; }
   .car .pips i { width:5px; height:5px; border-radius:50%; background:var(--faint); }
   .car .pips i.on { background:var(--ok); }
+  /* A doing item's lease: a thin bar that drains toward expiry, amber in its last fifth; a lapsed one is outlined. */
+  .car .lease { position:absolute; left:12px; right:24px; bottom:1px; height:2px; border-radius:1px; background:color-mix(in srgb, var(--ink) 12%, transparent); }
+  .car .lease i { display:block; height:100%; border-radius:1px; background:color-mix(in srgb, var(--c, #888) 80%, var(--ink)); transform-origin:0 50%; transition: transform 1s linear, background .4s; }
+  .car.low .lease i { background:#e0a030; }
+  .car.lapsed { outline:1.5px dashed var(--bad); outline-offset:2px; }
   .more { position:absolute; left:0; top:0; z-index:3; font-size:11px; color:var(--muted); background:var(--lane); border-radius:9px; padding:0 6px; }
   /* Facts: a beacon at the head of a column, a thin rule down it, a bar across each lane that waits on it. */
   .head { position:absolute; left:0; top:0; width:0; height:0; z-index:1; transition: opacity .5s; }
@@ -213,8 +218,34 @@ function carEl(it) {
     e.appendChild(pips);
   }
   e.title = [it.title, ...(it.waits || []).filter(w => !w.met && w.ask).map(w => "ask: " + w.ask)].join("\n");
+  if (it.lease && it.lease.ttl_seconds > 0) {
+    e.dataset.expires = parseTime(it.lease.expires); e.dataset.ttl = it.lease.ttl_seconds;
+    const bar = make("div", "lease"); bar.appendChild(make("i")); e.appendChild(bar);
+  } else {
+    delete e.dataset.expires; e.classList.remove("low", "lapsed");
+  }
+  tickLease(e);
   return e;
 }
+
+// ---------- lease clock ----------
+// The board's time is the snapshot's "at", carried forward by the wall clock
+// while the page is open, so a lease drains between snapshots too. Served
+// live, each new snapshot resets it.
+let clockBase = { at: Date.now(), wall: Date.now() };
+const parseTime = t => Date.parse(String(t).replace(/\.(\d{3})\d*Z$/, ".$1Z"));
+const boardNow = () => clockBase.at + (Date.now() - clockBase.wall);
+function tickLease(e) {
+  if (!e.dataset.expires) return;
+  const left = (Number(e.dataset.expires) - boardNow()) / 1000, frac = Math.max(0, Math.min(1, left / Number(e.dataset.ttl)));
+  const bar = e.querySelector(".lease i");
+  if (bar) bar.style.transform = `scaleX(${frac})`;
+  e.classList.toggle("low", left > 0 && frac < 0.2);
+  e.classList.toggle("lapsed", left <= 0);
+  const line = left > 0 ? `lease: ${left >= 120 ? Math.round(left / 60) + "m" : Math.round(left) + "s"} left` : "lease ran out; next look shows it ready";
+  e.title = e.title.replace(/\nlease:.*$|\nlease ran out.*$/, "") + "\n" + line;
+}
+setInterval(() => { for (const e of stage.querySelectorAll(".car[data-expires]")) tickLease(e); }, 1000);
 function headEl(c, G, settled) {
   let e = el["head\u0000" + c.fact];
   if (!e) {
@@ -402,6 +433,7 @@ function sameRows(before) {
 
 // ---------- header ----------
 function summary(s) {
+  clockBase = { at: parseTime(s.at), wall: Date.now() };
   document.getElementById("meta").textContent = "snapshot " + s.at.replace("T", " ").replace(/\.\d+Z$/, " UTC");
   const sum = document.getElementById("sum"); sum.replaceChildren();
   const add = (n, text, cls) => { if (!n) return; sum.append(make("b", cls, n), " " + text + "  "); };
