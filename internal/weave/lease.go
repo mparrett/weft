@@ -136,6 +136,52 @@ func (s *State) wakeTime(it *Item, now time.Time) (t time.Time, ok bool) {
 // here, on read: nothing sweeps, and an expired lease is simply not returned
 // (D2). An item with an unmet wait never has one.
 func (s *State) LeaseOf(it *Item, now time.Time) *Lease {
+	if l := s.lastLease(it, now); l != nil && l.Expires.After(now) {
+		return l
+	}
+	return nil
+}
+
+// How a lease ended.
+const (
+	EndedExpired  = "expired"  // its time ran out with no renewal
+	EndedReleased = "released" // the holder put it down, or a person freed it
+	EndedWaiting  = "waiting"  // a wait was added while it was held (D2)
+)
+
+// LeaseEnd is how an item's last lease ended.
+type LeaseEnd struct {
+	Holder string
+	How    string
+	At     time.Time
+	// By is who ended it, for a release or a wait; empty for an expiry.
+	By string
+}
+
+// LeaseEnd returns how the item's last lease ended, or nil when it holds a
+// live lease, was never held, or is closed. An event-ended lease (release,
+// wait) was recorded by the fold; an expiry has no event, so it is the most
+// recent lease, taken or woken, with its renewals, having run out by now.
+func (s *State) LeaseEnd(it *Item, now time.Time) *LeaseEnd {
+	if it.Mark != "" {
+		return nil
+	}
+	if l := s.lastLease(it, now); l != nil {
+		if l.Expires.After(now) {
+			return nil
+		}
+		return &LeaseEnd{Holder: l.Holder, How: EndedExpired, At: l.Expires}
+	}
+	if it.ended != nil {
+		e := *it.ended
+		return &e
+	}
+	return nil
+}
+
+// lastLease is the item's most recent lease as of now, taken or woken, with
+// its renewals applied, whether or not it has run out.
+func (s *State) lastLease(it *Item, now time.Time) *Lease {
 	if it.Mark != "" || len(s.Unmet(it, now)) > 0 {
 		return nil
 	}
@@ -158,9 +204,6 @@ func (s *State) LeaseOf(it *Item, now time.Time) *Lease {
 		if rs[i].expires.After(out.Expires) {
 			out.Expires = rs[i].expires
 		}
-	}
-	if !out.Expires.After(now) {
-		return nil
 	}
 	return &out
 }
@@ -200,11 +243,15 @@ func (s *State) applyLease(e event.Event, at time.Time) {
 		holder := e.Str("holder")
 		it.lease = &Lease{Holder: holder, At: at, Expires: expires}
 		it.leaseEventAt = at
+		it.ended = nil
 		s.setOwner(it, holder)
 	case KindLeaseRelease:
 		it := s.Items[e.Str("item")]
 		if it == nil || it.Mark != "" {
 			return
+		}
+		if held := s.LeaseOf(it, at); held != nil {
+			it.ended = &LeaseEnd{Holder: held.Holder, How: EndedReleased, At: at, By: e.Str("by")}
 		}
 		it.lease = nil
 		it.leaseEventAt = at

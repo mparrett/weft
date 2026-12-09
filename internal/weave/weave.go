@@ -77,6 +77,10 @@ type Item struct {
 	// (D6) only counts if it came after.
 	lease        *Lease
 	leaseEventAt time.Time
+	// ended is how the last lease ended when an event ended it (a release,
+	// or a wait added while it was held); a new lease clears it. An expiry
+	// has no event, so LeaseEnd works that one out at read time.
+	ended *LeaseEnd
 }
 
 // Fact is a settled fact: who made it true, when, and how they knew.
@@ -159,6 +163,7 @@ func (s *State) Apply(e event.Event) error {
 		if expires, err := time.Parse(time.RFC3339, e.Str("lease_expires")); err == nil {
 			it.lease = &Lease{Holder: it.Owner, At: at, Expires: expires}
 			it.leaseEventAt = at
+			it.ended = nil
 		}
 		if ws, ok := e["waits"].([]any); ok {
 			for _, w := range ws {
@@ -190,8 +195,12 @@ func (s *State) Apply(e event.Event) error {
 		// wake the item either, so ending the lease for it would drop work in
 		// progress into ready with its holder none the wiser.
 		fact := e.Str("fact")
+		held := s.LeaseOf(it, at)
 		if it.addWait(Wait{Fact: fact, Ask: e.Str("ask"), At: at, By: e.Str("by")}) && !s.Met(fact, at) {
 			it.lease = nil
+			if held != nil {
+				it.ended = &LeaseEnd{Holder: held.Holder, How: EndedWaiting, At: at, By: e.Str("by")}
+			}
 		}
 	case KindItemDone, KindItemCancel:
 		it := s.Items[e.Str("item")]

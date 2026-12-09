@@ -42,6 +42,21 @@ func woken(st *weave.State, before map[string]string, now time.Time) []*weave.It
 // itemLine is the one-line form of an item, shared by ls and every write's
 // confirmation. A waiting item names what it waits on, because "waiting" alone
 // sends the reader to a second command.
+// leaseEndText says how an item's last lease ended, for `wv show`.
+func leaseEndText(end *weave.LeaseEnd) string {
+	switch end.How {
+	case weave.EndedExpired:
+		return fmt.Sprintf("%s's ran out at %s", end.Holder, stamp(end.At))
+	case weave.EndedReleased:
+		if end.By == end.Holder {
+			return fmt.Sprintf("%s released it at %s", end.Holder, stamp(end.At))
+		}
+		return fmt.Sprintf("%s's released by %s at %s", end.Holder, end.By, stamp(end.At))
+	default:
+		return fmt.Sprintf("%s's ended at %s: %s added a wait", end.Holder, stamp(end.At), end.By)
+	}
+}
+
 func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string {
 	state := st.StateOf(it, now)
 	line := fmt.Sprintf("%s  %-9s  %s  [%s]", short(it.ID, width), state, it.Title, it.NS)
@@ -126,8 +141,19 @@ type itemJSON struct {
 	Waits      []waitJSON `json:"waits"`
 	Makes      []factJSON `json:"makes"`
 	Lease      *leaseJSON `json:"lease,omitempty"`
-	MarkedBy   string     `json:"marked_by,omitempty"`
-	MarkedAt   string     `json:"marked_at,omitempty"`
+	// LeaseEnded is how the last lease ended, on an open item that holds
+	// none: why a doing item went back to ready (or to waiting).
+	LeaseEnded *leaseEndJSON `json:"lease_ended,omitempty"`
+	MarkedBy   string        `json:"marked_by,omitempty"`
+	MarkedAt   string        `json:"marked_at,omitempty"`
+}
+
+type leaseEndJSON struct {
+	Holder string `json:"holder"`
+	// How is "expired", "released" or "waiting" (a wait added while held).
+	How string `json:"how"`
+	At  string `json:"at"`
+	By  string `json:"by,omitempty"`
 }
 
 type leaseJSON struct {
@@ -184,6 +210,9 @@ func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
 	}
 	if it.Mark != "" {
 		out.MarkedBy, out.MarkedAt = it.MarkBy, stamp(it.MarkAt)
+	}
+	if end := st.LeaseEnd(it, now); end != nil {
+		out.LeaseEnded = &leaseEndJSON{Holder: end.Holder, How: end.How, At: stamp(end.At), By: end.By}
 	}
 	if l := st.LeaseOf(it, now); l != nil {
 		out.Lease = &leaseJSON{Holder: l.Holder, Expires: stamp(l.Expires), TTLSeconds: int64(l.Length / time.Second), Woken: l.Woken}
@@ -316,6 +345,9 @@ func cmdShow(e *env, args []string) int {
 		row("doing", fmt.Sprintf("%s until %s%s", l.Holder, stamp(l.Expires), how))
 	} else {
 		row("owner", it.Owner+" (last)")
+		if end := st.LeaseEnd(it, now); end != nil {
+			row("lease", leaseEndText(end))
+		}
 	}
 	row("registered", fmt.Sprintf("%s by %s", stamp(it.At), it.By))
 	if it.Mark != "" {

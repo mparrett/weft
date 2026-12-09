@@ -378,7 +378,12 @@ in `adapter`.) A page never has to
 look a fact up in `settled[]` to draw a car's progress. An item being done
 carries `lease`: `holder`, `expires`, `ttl_seconds` (the lease's length
 as taken, the yardstick for how much is left) and `woken` when no event
-recorded it.
+recorded it. An open item with no live lease carries `lease_ended` if it was
+ever held: `holder`, `how` (`expired`, `released`, or `waiting` when a wait
+was added while it was held), `at`, and `by` for a release or a wait. A
+release and a wait are events; an expiry is worked out at read time, the
+same way for a taken lease and a woken one. A new lease clears it. `wv show`
+prints it as a `lease` line.
 
 - **`columns`** are the unmet facts some open item waits on, in the order they
   were first waited on. A met fact is not a column. `releases` is the number
