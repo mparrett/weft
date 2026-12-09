@@ -96,46 +96,67 @@ func cmdRegister(e *env, args []string) int {
 	}
 	ws := resolveWorkstream(*workstream)
 
+	// build makes the item's events for one timestamp. It is a function because
+	// the timestamp may have to move: see the collision check below.
+	build := func(at time.Time) (event.Event, []event.Event, error) {
+		var leaseExpires time.Time
+		if *take {
+			leaseExpires = at.Add(e.ttl)
+		}
+		add := weave.ItemAdd(space, title, owner, ws, waits, []string(makes), by, at, leaseExpires)
+		weave.SetTTL(add, e.ttl)
+		if *triage {
+			// The triage fact carries the item's id, and the id is the hash of
+			// the item.add, so the wait cannot ride inside that event. The two
+			// go in as one batch instead: a torn write that kept only the
+			// item.add would leave an untriaged item sitting in ready, where an
+			// agent may take it.
+			events, err := triageBatch(add, dir, by, at)
+			return add, events, err
+		}
+		return add, []event.Event{add}, add.Seal()
+	}
+
 	at := e.now()
-	var leaseExpires time.Time
-	if *take {
-		leaseExpires = at.Add(e.ttl)
-	}
-	add := weave.ItemAdd(space, title, owner, ws, waits, []string(makes), by, at, leaseExpires)
-	weave.SetTTL(add, e.ttl)
-	events := []event.Event{add}
-	if *triage {
-		// The triage fact carries the item's id, and the id is the hash of the
-		// item.add, so the wait cannot ride inside that event. The two go in as
-		// one batch instead: a torn write that kept only the item.add would
-		// leave an untriaged item sitting in ready, where an agent may take it.
-		events, err = triageBatch(add, dir, by, at)
-	} else {
-		err = add.Seal()
-	}
+	var st *weave.State
+	var add event.Event
+	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+		var err error
+		if st, err = e.foldState(fold); err != nil {
+			return nil, err
+		}
+		// An item's id is the hash of its item.add, and nothing in that event
+		// is unique to the item but its timestamp. Two registers of the same
+		// title by the same actor in one clock tick — the clock ticks in
+		// microseconds on some platforms — would hash alike, and the fold
+		// would drop the second as a crash-retry: a registered item, exit 0,
+		// and nothing there. So the id is checked under the lock and the
+		// timestamp nudged until it is free.
+		var events []event.Event
+		for {
+			if add, events, err = build(at); err != nil {
+				return nil, err
+			}
+			if st.Items[add.ID()] == nil {
+				break
+			}
+			at = at.Add(time.Nanosecond)
+		}
+		for _, ev := range events {
+			_ = st.Apply(ev)
+		}
+		return events, nil
+	})
 	if err != nil {
 		return fail(e, codeFor(err), *asJSON, err)
-	}
-	if err := s.Append(events...); err != nil {
-		return fail(e, exitStore, *asJSON, err)
 	}
 
 	// Committed. From here nothing may change the exit code (BUILD.md §5): a
 	// caller that reads a failure retries, and a retried register is a second
 	// item.
-	//
-	// The confirmation is rendered from the whole log, because a wait on a fact
-	// that is already true is met and the new events alone cannot know that.
-	// Only if that read fails does it fall back to the events just written.
-	st, width := weave.New(), 64
-	for _, ev := range events {
-		_ = st.Apply(ev)
-	}
-	if all, err := e.foldState(s.Fold); err == nil && all.Items[add.ID()] != nil {
-		st, width = all, idWidth(all)
-	}
-	printItem(e, st, st.Items[add.ID()], width, *asJSON)
-	e.notifyUser(dir, st, st.Items[add.ID()], st.Items[add.ID()].Waits)
+	it := st.Items[add.ID()]
+	printItem(e, st, it, idWidth(st), *asJSON)
+	e.notifyUser(dir, st, it, it.Waits)
 	return exitOK
 }
 

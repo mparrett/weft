@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mparrett/weft/internal/actor"
@@ -329,6 +330,14 @@ func (e *env) notifyUser(dir string, st *weave.State, it *weave.Item, waits []we
 			"WEAVE_NOTIFY_HOLDER="+st.Holder(it, now),
 		)
 		cmd.Stdout, cmd.Stderr = e.stderr, e.stderr
+		// The timeout has to end the whole command, not just the shell.
+		// Killing only sh orphans whatever it started, and that child keeps
+		// our stderr open: a caller reading wv through a pipe then blocks for
+		// as long as the notifier lives. So it gets its own process group,
+		// and the group is what is killed.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		cmd.WaitDelay = time.Second
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(e.stderr, "wv: notify command failed (the wait was recorded): %v\n", err)
 		}

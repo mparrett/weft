@@ -243,6 +243,62 @@ func TestReadersWithDifferentTTLsAgree(t *testing.T) {
 	}
 }
 
+// The heartbeat has to keep pace with the item's liveness window, not the
+// caller's TTL: an owner configured for 3h polling an item registered at 10m
+// must still be live when its fact lands.
+func TestPollingOwnerStaysLiveForAShortTTLItem(t *testing.T) {
+	scratch(t)
+	t.Setenv("WEAVE_TTL", "10m")
+	r := newRunner(t)
+	id := r.id("on approval", "--wait", "user:alex:go")
+	t.Setenv("WEAVE_TTL", "3h")
+	for d := time.Minute; d <= 50*time.Minute; d += time.Minute {
+		r.at(d)
+		r.ok("ls")
+	}
+	r.as("user:alex")
+	r.at(50*time.Minute + 30*time.Second)
+	r.ok("assert", "user:alex:go")
+	if it := r.item(id); it.State != "doing" {
+		t.Errorf("a polling owner's item went to %s, want doing", it.State)
+	}
+}
+
+// The notify timeout has to end everything the command started. A child that
+// outlives the shell holds wv's stderr open, and a caller reading wv through a
+// pipe waits on it.
+func TestNotifyTimeoutKillsTheWholeCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the notify timeout")
+	}
+	dir := scratch(t)
+	home := filepath.Join(dir, "weave")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "survived")
+	config := "notify = sleep 8; touch " + marker + "\n"
+	if err := os.WriteFile(filepath.Join(home, "config"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := newRunner(t)
+	start := time.Now()
+	code, _, stderr := r.run("register", "y", "--wait", "user:alex:go")
+	if code != exitOK || !strings.Contains(stderr, "notify command failed") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if took := time.Since(start); took > notifyTimeout+2*time.Second {
+		t.Errorf("register took %v with a hung notifier", took)
+	}
+	// Had only the shell been killed, the sleep would finish and touch would
+	// never run either — so wait past the sleep and check nothing of the
+	// command is still alive to run its next step.
+	time.Sleep(4 * time.Second)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the notifier kept running after its timeout")
+	}
+}
+
 // notify= runs once per new wait on a user's unmet fact, after the commit,
 // and can never fail the write.
 func TestNotify(t *testing.T) {

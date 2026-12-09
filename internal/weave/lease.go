@@ -36,6 +36,11 @@ type Lease struct {
 
 type renewal struct{ at, expires time.Time }
 
+// LeaseTTL is the lease length recorded when the item was registered: the
+// length of a woken lease on it, and the window its owner must have written in
+// to count as live.
+func (it *Item) LeaseTTL() time.Duration { return it.ttl() }
+
 func (it *Item) ttl() time.Duration {
 	if it.TTL > 0 {
 		return it.TTL

@@ -158,7 +158,8 @@ None of this is stored; each read derives it at its own now.
 - **Renewal.** Every `wv` command except `env` first checks whether the caller
   is due an `agent.seen`: a lease of theirs was last extended more than a
   sixth of a TTL ago, or they are an agent that owns a waiting item and has
-  written nothing for that long. Inside that window calls append nothing,
+  written nothing for a sixth of that item's TTL (the shortest, if it owns
+  several). Inside that window calls append nothing,
   however many. So a holder keeps its lease as long as it never goes more than
   five sixths of a TTL between calls.
 - **Live.** An agent is live at a moment if it wrote any event within one TTL
@@ -259,6 +260,6 @@ and the rule that chose each.
 a `user:` fact that is not yet true, after the write has committed. It gets
 `WEAVE_NOTIFY_HANDLE`, `_FACT`, `_ASK`, `_ITEM`, `_TITLE` and `_HOLDER` in its
 environment; nothing from the log is spliced into the command line. It has five
-seconds, its output goes to stderr, and its failure is reported there without
+seconds, after which everything it started is killed; its output goes to stderr, and its failure is reported there without
 changing the exit code. Unset by default. The caller's workstream is `--workstream`, else
 `$WEAVE_WORKSTREAM`; `wv` never asks another tool for it.

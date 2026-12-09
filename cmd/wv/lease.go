@@ -23,13 +23,23 @@ const renewEvery = 6
 // and have not written for that long. The second case is what keeps an agent
 // that only polls live, so that the item it is waiting for comes back to it
 // (D6) instead of landing in ready.
+//
+// The two cases throttle against different TTLs on purpose. A renewal extends
+// leases by the caller's TTL, so that is its clock. Liveness is judged against
+// the TTL each waiting item recorded, which can be shorter than the caller's:
+// heartbeating at a sixth of the caller's 3h while an item's window is 10m
+// leaves a polling owner looking dead for most of every half hour.
 func needsSeen(st *weave.State, by string, now time.Time, ttl time.Duration) bool {
+	var window time.Duration
 	waiting := false
 	for _, it := range st.OwnedBy(by) {
 		if l := st.LeaseOf(it, now); l != nil && l.Holder == by && l.Expires.Sub(now) < ttl-ttl/renewEvery {
 			return true
 		}
 		if st.StateOf(it, now) == weave.StateWaiting {
+			if w := it.LeaseTTL(); !waiting || w < window {
+				window = w
+			}
 			waiting = true
 		}
 	}
@@ -37,7 +47,7 @@ func needsSeen(st *weave.State, by string, now time.Time, ttl time.Duration) boo
 		return false
 	}
 	last, ok := st.LastSeen(by, now)
-	return !ok || now.Sub(last) >= ttl/renewEvery
+	return !ok || now.Sub(last) >= window/renewEvery
 }
 
 // touch renews the caller's leases (D2: any wv call by the holder renews).
