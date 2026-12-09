@@ -209,6 +209,9 @@ only on the user's say-so; subagents never take leases).
   live in `buildBoard`, not in the page. Each template carries the marker
   `/*BOARD_DATA*/null` exactly once (`TestBoardTemplates`). No test reads the
   fields `lanes.html` uses, so a change to one needs a look in a browser.
+  `wv board --serve` (`serve.go`) is the only way a page gets a request: it
+  links `live.js` into the served page at `</body>`. Keep requests out of
+  the templates, and keep the server read-only.
 - **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
   Splicing a title or an ask into the command line is shell injection by
   whoever registers an item.

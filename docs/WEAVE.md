@@ -81,7 +81,7 @@ own and appear in no weft log.
 **Deferred.** Grants (time-boxed "you may assert `user:alex:*` for me"),
 capacity facts, either-or auto-cancel, an item driving toward someone else's
 fact, push delivery to a live agent, a weft adapter, a condition language (waits
-are an AND of facts), a live board.
+are an AND of facts).
 
 **Risk.** weave puts waiting in facts *between* items; weft `SPEC.md` §8
 sketches a VM that parks *inside* a node. If that ships, weave's waits should
@@ -104,7 +104,7 @@ expected failure in use; `wv orphans` is the guard.
 | D5 `wv waiting`: a user's unmet facts, ranked | built |
 | D10 `mine`, `who`, `orphans`; producers derived | built |
 | D11 GitHub adapter: `merged`, `closed`, `approved`, `ci-green` | built |
-| D13 board: the snapshot (`wv board --json`, §5), a plain page of tables, and the lanes page (`--lanes`) | built |
+| D13 board: the snapshot (`wv board --json`, §5), a plain page of tables, and the lanes page (`--lanes`), served live with `--serve` | built |
 
 ## 3. Storage and events
 
@@ -257,6 +257,7 @@ wv who <fact>
 wv orphans
 wv observe
 wv board [--json | --lanes] [-o file] [--since duration]
+wv board --serve [--addr host:port] [--since duration]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -300,7 +301,17 @@ wv help agent
 - `board` writes the page to `$XDG_CACHE_HOME/weave/board.html` (`~/.cache`
   if unset) and prints the path; `-o` names another file, `-o -` prints the
   page. `--json` prints the snapshot instead (§5). `--lanes` writes the
-  lanes page, to `lanes.html` beside it by default. The page is one file that
+  lanes page, to `lanes.html` beside it by default. `--serve` serves the
+  lanes page live instead, until interrupted: `/` is the lanes page, `/plain`
+  the tables, `/board.json` the snapshot. It listens on `--addr` (default
+  `127.0.0.1:0`, a free port, printed), and on a loopback address answers
+  only requests whose Host names this machine (`localhost`, `*.localhost`, a
+  loopback IP). It never writes the log. The snapshot is rebuilt on every
+  request, since lease expiry and `time:` facts change state with nothing
+  written; its ETag hashes everything but `at` and `since`, so a poll that
+  finds nothing new gets `304`. The GitHub adapter looks on the server's own
+  30-second tick (still at most once per freshness window per fact), never
+  on a request. The page is one file that
   loads nothing and can send nothing.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.
@@ -335,7 +346,10 @@ page prints the snapshot as tables. The lanes page draws it as D13 describes, an
 keeps the last snapshot it drew in the browser's `localStorage`: when the page
 is written again and reloaded, it animates from that snapshot to the new one,
 and replays settled facts newer than the old snapshot's `at`. Neither page
-reads anything but the embedded document.
+reads anything but the embedded document. Served by `--serve`, the lanes page
+also links `live.js` (`cmd/wv/live.js`), which polls `board.json` every two
+seconds and animates to each new snapshot; the templates themselves never
+contain a request.
 
 `version` is `1`. A field removed, renamed or changed in meaning bumps it; a
 field added does not.
