@@ -1,0 +1,147 @@
+# weave, for agents
+
+Paste this into a project's `CLAUDE.md` / `AGENTS.md`, or load it as a skill.
+`wv help agent` prints it, so it ships with the binary.
+
+`wv` keeps **items**: things that need doing, each owned by one agent or
+person at a time. An item can **wait on facts** and can **make facts**. A fact
+is a plain string that is either true or not yet. One store for everyone on
+this machine, no daemon, no server.
+
+Its job is to make sure nothing you put off is forgotten, and that nobody
+polls: when the fact you were waiting for lands, the item comes back to you.
+
+## The one rule
+
+**When you defer something, or discover something that needs doing, register
+it.** Deferring "until the user approves", "until that PR merges" or "until
+Friday" without an item is how work is lost when your session ends.
+
+```
+wv register "push the release branch" --wait user:alex:approve-push="ok to push release-2?"
+wv register "announce the release" --wait pr:acme/api#212:merged
+wv register "revisit the cache size" --wait time:2026-06-01
+wv register "what is this flaky test about?" --triage
+wv register "write the migration" --make migration:written --take
+```
+
+`--wait fact=question` attaches the question to the wait, so whoever can answer
+sees what you are asking. `--triage` is for things you found but cannot place:
+it waits on the operator saying what it is. `--take` starts you on it now.
+`--for claude:<session>` registers it for someone else.
+
+## Fact names
+
+| Shape | Example | Who makes it true |
+|---|---|---|
+| `user:<handle>:<what>` | `user:alex:approve-push` | that person, with `wv assert` |
+| `time:<date or timestamp>` | `time:2026-06-01` | the clock; nobody asserts it |
+| `<ref>:<predicate>` on a GitHub ref | `pr:acme/api#212:merged` | `wv`, by looking at GitHub |
+| anything else | `migration:written` | the item that `--make`s it, when it is done |
+
+GitHub predicates are `merged`, `closed`, `approved` and `ci-green`, on
+`gh:owner/repo#N` or `pr:owner/repo#N`. `pr:acme/api#212@a1b2c3:ci-green` pins
+the fact to a head commit: push again and that fact is dead, and you want a new
+one for the new head. `approved` needs a review *on GitHub*; a review done
+anywhere else never makes it true.
+
+Spell a fact exactly as its maker does. `wv orphans` lists the facts someone
+waits on that nobody can make true, which is what a typo looks like.
+
+## Start of a session
+
+```
+wv mine                      # what you are doing, what is ready for you, what you wait on
+wv next                      # take the next ready item in your repo and workstream
+wv next --peek               # look without taking
+wv adopt <old-session-id>    # take over what an earlier session of yours owned
+```
+
+`wv mine` is where you see that something woke: an item you were waiting on
+moves to *doing* or *ready* when its last fact lands. `wv next` only offers
+items in your own repo and workstream. With nothing to take it prints nothing
+and exits 0.
+
+## Working an item
+
+```
+wv take <id>                 # start doing a ready item
+wv take <id> --ttl 2h        # for a long job
+wv wait <id> user:alex:pick-a-name --ask "foo or bar?"   # now it waits; your lease ends
+wv release <id>              # stop without finishing; it goes back to ready
+wv done <id>                 # finished: asserts every fact the item makes
+wv cancel <id>               # not doing it after all; asserts nothing
+```
+
+Doing an item is a **lease**, 30 minutes by default. Every `wv` command you
+run renews it, so an agent that keeps working keeps its items; one that dies
+loses them to *ready*, where someone else can pick them up. Nothing locks.
+
+`wv done` is how you assert your own work: the facts the item makes become
+true and everything waiting on them wakes. Use `wv assert <fact>` only for a
+fact no item makes.
+
+**Subagents never take leases.** A subagent shares its parent's session id, so
+`wv` cannot tell the two apart. The parent takes, releases and finishes items.
+
+## Facts that belong to a person
+
+A `user:<handle>:` fact is that person's to assert. You may not assert one to
+unblock yourself.
+
+```
+wv assert user:alex:approve-push --for-user
+```
+
+**Use `--for-user` only when the user, in this conversation, told you to assert
+that fact. Never use it to unblock your own work.** It is recorded as your
+relay, not as their approval, and it is shown that way everywhere the fact
+appears. Without the flag, the assertion is refused.
+
+## Seeing the whole picture
+
+```
+wv ls                        # open items and their state
+wv ls --all --state done     # closed ones too
+wv ls --ns acme/api          # one repo
+wv show <id>                 # one item: its waits, asks and what it makes
+wv who pr:acme/api#212:merged    # who can make this true, and who is waiting
+wv waiting                   # for a person: what is waiting on you, most-releasing first
+wv waiting --on alex
+wv orphans                   # waited-on facts nobody can make true
+wv observe                   # check GitHub now instead of within five minutes
+wv board                     # write the board as one static page; prints its path
+wv board --json              # the same snapshot as data
+wv env                       # which store, actor, handle and repo you are, and why
+```
+
+States are derived, never stored: **done** / **cancelled** if marked, else
+**waiting** if any wait is unmet, else **doing** if someone holds a live lease,
+else **ready**.
+
+Every read takes `--json`. Flags may follow positionals. An id may be any
+unambiguous prefix.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success, including "nothing to do" |
+| 1 | usage error |
+| 2 | no such item |
+| 4 | the id prefix is ambiguous |
+| 5 | rejected: the state does not allow it (taking a waiting item, asserting someone else's fact) |
+| 6 | the store could not be read or written |
+| 7 | GitHub could not be asked (`wv observe` only) |
+
+A nonzero exit wrote nothing, except 7, which may have recorded the pull
+requests it did reach. Repeating a wait, a mark or an assertion is exit 0 and
+writes nothing, so a script can be re-run.
+
+## Who you are
+
+`wv env` prints it. Your actor is `claude:<session id>` inside Claude Code,
+else `user:<handle>`. Set `WEAVE_ACTOR`, `WEAVE_HANDLE`, `WEAVE_NS` or
+`WEAVE_WORKSTREAM` to override; `--ns` and `--workstream` do the same for one
+command. The store is `$WEAVE_HOME`, by default `~/.weave`. It is not weft's
+store, and `wv` never writes there.

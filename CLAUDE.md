@@ -163,6 +163,16 @@ Two things here are easy to break by accident:
 A second binary, `cmd/wv`, lives here: items that wait on facts
 (`docs/WEAVE.md`, whose §2 table says which decisions are built). It reuses
 `internal/{event,store,actor,ns,cli,render}` and folds in `internal/weave`.
+Every decision in that table is built; `smoke.sh` drives `wv` after `weft`,
+against its own store.
+
+Its agent snippet is **`cmd/wv/agent.md`**, embedded, printed by
+`wv help agent`, and symlinked as `docs/WEAVE-AGENT.md` — the same
+arrangement as weft's, for the same `go:embed` reason.
+`cmd/wv/agentdoc_test.go` checks it against the binary: every command, exit
+code, state and flag it names must exist, and every command line it shows is
+run. It also pins the two rules that exist only as prose there (`--for-user`
+only on the user's say-so; subagents never take leases).
 
 - **`wv` never opens weft's log.** It resolves `WEAVE_HOME` and goes through
   `store.OpenAt`; `store.Open` resolves `WEFT_HOME`, and one call to it puts
