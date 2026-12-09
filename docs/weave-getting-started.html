@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>weave — getting started</title>
+<!--
+  Self-contained on purpose, like getting-started.html: no CDN, no build step.
+
+  Every command shown here was run in order against an empty store and its
+  output pasted back. `cmd/wv/gettingstarted_test.go` re-runs each one, so an
+  example that stops working fails the suite rather than misleading a reader.
+-->
+<style>
+  :root{
+    --bg:#fbfbfa; --card:#fff; --card2:#f4f4f2; --ink:#1c1c1a; --muted:#5f5f5a;
+    --faint:#8a8a83; --line:#e2e2dd; --accent:#3b5bdb; --ok:#2f7a3f; --ok-bg:#e8f5e9;
+    --block:#c62828; --code:#f6f6f4;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#151513; --card:#1d1d1b; --card2:#232320; --ink:#eceae4; --muted:#a5a49c;
+      --faint:#77766e; --line:#33332e; --accent:#8da2fb; --ok:#7bc98a; --ok-bg:#1e2f22;
+      --block:#f28b82; --code:#1a1a18;
+    }
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  .wrap{max-width:760px;margin:0 auto;padding:48px 22px 96px;}
+  header{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:34px;}
+  h1{font-size:30px;margin:0 0 6px;letter-spacing:-.02em;}
+  .sub{color:var(--muted);margin:0;}
+  h2{font-size:19px;margin:44px 0 10px;letter-spacing:-.01em;}
+  h2 .n{display:inline-block;min-width:26px;color:var(--faint);font-variant-numeric:tabular-nums;}
+  h3{font-size:16px;margin:28px 0 8px;}
+  p{margin:0 0 14px;}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;
+       background:var(--code);padding:1px 5px;border-radius:4px;border:1px solid var(--line);}
+  pre{background:var(--code);border:1px solid var(--line);border-radius:8px;
+      padding:14px 16px;overflow-x:auto;margin:0 0 16px;}
+  pre code{background:none;border:0;padding:0;font-size:12.5px;line-height:1.6;}
+  .cmd{color:var(--accent);font-weight:600;}
+  .out{color:var(--muted);}
+  .note{border-left:3px solid var(--line);padding:2px 0 2px 14px;margin:0 0 16px;
+        color:var(--muted);font-size:14px;}
+  .note strong{color:var(--ink);}
+  .why{background:var(--card2);border:1px solid var(--line);border-radius:8px;
+       padding:14px 16px;margin:0 0 16px;font-size:14px;}
+  .why b{color:var(--ink);}
+  a{color:var(--accent);}
+  footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);
+         color:var(--faint);font-size:13px;}
+  ul{margin:0 0 14px;padding-left:20px;} li{margin-bottom:6px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>weave, in ten minutes</h1>
+  <p class="sub">Work that waits on facts: what each agent is doing, what is held up and
+  on what, and which of those things only you can answer.</p>
+</header>
+
+<p>weave (<code>wv</code>) ships with weft, keeps its own log beside weft's, and never
+writes to it. An <em>item</em> is a piece of work; it can <em>wait</em> on facts
+(plain strings like <code>user:you:pricing-decision</code> or
+<code>pr:acme/app#212:merged</code>) and <em>make</em> facts when it is done. Nobody
+stores an item's state: it is worked out from the log every time you ask.</p>
+
+<p>The walkthrough plays three parts — two agents and you — so each command names
+its actor with <code>WEAVE_ACTOR=</code>. Inside a Claude Code session you never do
+that: the session id is the actor. Every command below was run in order against
+an empty store, and the output is what it printed. Ids are content hashes, so
+yours will differ.</p>
+
+<h2><span class="n">0.</span> Install it</h2>
+<pre><code><span class="out">$ make install          # installs weft and wv to ~/.local/bin</span></code></pre>
+
+<h2><span class="n">1.</span> Find out where you are</h2>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=claude:planner wv env</span>
+<span class="out">version  0.1.0-975495a
+store    /Users/you/.weave	(default)
+log      /Users/you/.weave/log.jsonl
+actor    claude:planner	(WEAVE_ACTOR)
+handle   you	(WEAVE_HANDLE)
+ns       acme/app	(WEAVE_NS)
+ttl      30m0s</span></code></pre>
+<div class="why"><b>The handle is you.</b> Facts that only a person can make true are
+named <code>user:&lt;handle&gt;:…</code>, and <code>wv waiting</code> lists the ones
+with your handle. It comes from <code>$WEAVE_HANDLE</code>, else
+<code>handle=</code> in the store's <code>config</code>, else <code>$USER</code>.</div>
+
+<h2><span class="n">2.</span> An agent defers work</h2>
+<p>The planner cannot build the pricing page until you decide the discount, so it
+registers the item as waiting on that decision, with the question attached:</p>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=claude:planner wv register "Pricing page" --wait "user:you:pricing-decision=Annual discount: 15% or 20%?"</span>
+<span class="out">db62f16  waiting    Pricing page  [acme/app]  &lt;- user:you:pricing-decision</span>
+
+<span class="cmd">$ WEAVE_ACTOR=claude:docs wv register "Pricing FAQ" --wait user:you:pricing-decision</span>
+<span class="out">625d69a  waiting    Pricing FAQ  [acme/app]  &lt;- user:you:pricing-decision</span>
+
+<span class="cmd">$ WEAVE_ACTOR=claude:planner wv register "Merge #212" --wait pr:acme/app#212:merged --wait schema:v2-merged</span>
+<span class="out">920789d  waiting    Merge #212  [acme/app]  &lt;- pr:acme/app#212:merged, schema:v2-merged</span></code></pre>
+<div class="why"><b>Items wait on facts, never on other items.</b> Two agents waiting on
+the same decision share one fact, so answering it once releases both. An item
+waits on all of its facts; the third one waits on a pull request merging
+<em>and</em> on a schema change, and is held until both are true.</div>
+
+<h2><span class="n">3.</span> Meanwhile, work is being done</h2>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=claude:docs wv register "Update auth docs" --take</span>
+<span class="out">94e4912  doing      Update auth docs  [acme/app]  @ claude:docs until 2026-12-09T22:04:39Z</span></code></pre>
+<p>Doing an item means holding a <em>lease</em> on it. Any <code>wv</code> call by the
+holder renews its leases, so an agent that keeps working keeps its items; one that
+goes quiet for the lease length (30 minutes by default) loses them, and they go
+back to ready for someone else, remembering who had them.</p>
+
+<h2><span class="n">4.</span> What is waiting on you</h2>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv waiting</span>
+<span class="out">user:you:pricing-decision  releases 2 of 2 waiting, since 2026-12-09T21:34:39Z
+    db62f16  Pricing page  [acme/app]  held by claude:planner
+        ask: Annual discount: 15% or 20%?
+    625d69a  Pricing FAQ  [acme/app]  held by claude:docs</span></code></pre>
+<p><em>Releases 2 of 2</em> means answering this one fact frees two items outright:
+for each of them it is the only thing left. <code>wv waiting</code> puts the facts
+that release the most first. To ask about any one fact — who can make it true and
+who is waiting on it:</p>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv who user:you:pricing-decision</span>
+<span class="out">user:you:pricing-decision  not yet
+  can be made true by
+    user:you, by asserting it
+  waiting on it
+    db62f16  Pricing page  [acme/app]  held by claude:planner
+        ask: Annual discount: 15% or 20%?
+    625d69a  Pricing FAQ  [acme/app]  held by claude:docs</span></code></pre>
+
+<h2><span class="n">5.</span> Answer it</h2>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv assert user:you:pricing-decision</span>
+<span class="out">user:you:pricing-decision  asserted by user:you at 2026-12-09T21:34:39Z
+  woke      db62f16  doing      Pricing page  [acme/app]  @ claude:planner until 2026-12-09T22:04:39Z
+  woke      625d69a  doing      Pricing FAQ  [acme/app]  @ claude:docs until 2026-12-09T22:04:39Z</span></code></pre>
+<div class="why"><b>Woken items go back to whoever deferred them.</b> Both agents were
+still around, so each item went straight back to its owner as doing, rather than
+into a pool for anyone. Had an owner gone quiet, its item would have come back as
+ready instead.</div>
+
+<h2><span class="n">6.</span> The agent's side</h2>
+<p>An agent sees a wake on its next <code>wv</code> call. <code>wv mine</code> is
+its whole picture: what it is doing, what is ready for it, and what it waits on —
+with who can make each of those facts true.</p>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=claude:planner wv mine</span>
+<span class="out">db62f16  doing      Pricing page  [acme/app]  @ claude:planner until 2026-12-09T22:04:39Z
+920789d  waiting    Merge #212  [acme/app]  &lt;- pr:acme/app#212:merged, schema:v2-merged
+    pr:acme/app#212:merged  can be made true by gh
+    schema:v2-merged  can be made true by nobody (orphan: see wv orphans)</span></code></pre>
+<p><code>pr:</code> and <code>gh:</code> facts about a pull request (merged, closed,
+approved, ci-green) are checked against GitHub by <code>wv</code> itself, at most
+every five minutes, so nobody has to assert them.</p>
+
+<h2><span class="n">7.</span> A wait nobody can satisfy</h2>
+<p>Nothing makes <code>schema:v2-merged</code> true: no open item makes it, it is not
+a person's fact, and GitHub does not answer it. Waits like that are how work
+silently stalls — usually a fact spelled one way by the waiter and another by the
+maker. <code>wv orphans</code> lists them:</p>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv orphans</span>
+<span class="out">schema:v2-merged  releases 0 of 1 waiting, since 2026-12-09T21:34:39Z
+    920789d  Merge #212  [acme/app]  held by claude:planner  (+1 other waits)</span></code></pre>
+<p>The fix is an item that makes the fact. Finishing it asserts the fact:</p>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=claude:planner wv register "Merge schema v2" --make schema:v2-merged</span>
+<span class="out">21372cf  ready      Merge schema v2  [acme/app]</span>
+
+<span class="cmd">$ WEAVE_ACTOR=user:you wv orphans</span>
+
+<span class="cmd">$ WEAVE_ACTOR=claude:planner wv done db62f16</span>
+<span class="out">db62f16  done       Pricing page  [acme/app]</span>
+
+<span class="cmd">$ WEAVE_ACTOR=claude:planner wv next</span>
+<span class="out">21372cf  doing      Merge schema v2  [acme/app]  @ claude:planner until 2026-12-09T22:04:39Z</span>
+
+<span class="cmd">$ WEAVE_ACTOR=claude:planner wv done 21372cf</span>
+<span class="out">21372cf  done       Merge schema v2  [acme/app]
+  asserted  schema:v2-merged</span></code></pre>
+<p><code>wv next</code> takes the first ready item in the agent's own repo (and
+workstream, if it has one): agents pull their own work, and anything else waits
+for you to route it.</p>
+
+<h2><span class="n">8.</span> See the whole thing</h2>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv ls</span>
+<span class="out">625d69a  doing      Pricing FAQ  [acme/app]  @ claude:docs until 2026-12-09T22:04:39Z
+920789d  waiting    Merge #212  [acme/app]  &lt;- pr:acme/app#212:merged
+94e4912  doing      Update auth docs  [acme/app]  @ claude:docs until 2026-12-09T22:04:39Z</span>
+
+<span class="cmd">$ WEAVE_ACTOR=user:you wv board --lanes</span>
+<span class="out">/Users/you/.cache/weave/lanes.html</span></code></pre>
+<p>The lanes page draws the same thing as a picture: each unmet fact is a column,
+waiting items queue in lanes behind the facts they wait on, then ready, then each
+agent's doing, with a bar under each doing item showing how much of its lease is
+left. Rewrite it and reload, and it animates what changed. Or keep it live:</p>
+<pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv board --serve</span>
+<span class="out">serving the board at http://localhost:65089/ (plain: /plain, data: /board.json); Ctrl-C stops</span></code></pre>
+<p>Plain <code>wv board</code> writes the same snapshot as tables, and
+<code>wv board --json</code> prints it as data (WEAVE.md §5).</p>
+
+<h2><span class="n">9.</span> The operator's routine</h2>
+<p>Everything above was in service of two questions you should be able to answer
+from <code>wv</code> alone: <em>what is waiting on me</em>, and <em>who do I talk to
+about X</em>.</p>
+
+<h3>Each time you sit down</h3>
+<ul>
+  <li><code>wv waiting</code> — your unanswered facts, the ones that free the most work first.</li>
+  <li><code>wv orphans</code> — waits nobody can satisfy. An empty answer is the good one.</li>
+  <li><code>wv board --serve</code> in a tab, if you want to watch rather than ask.</li>
+  <li><code>wv who &lt;fact&gt;</code> when you want to know who to talk to about something.</li>
+</ul>
+
+<h3>Answering, and letting an agent answer for you</h3>
+<p>You answer with <code>wv assert user:you:…</code>. When you tell an agent the answer
+in conversation instead, it may record it for you with
+<code>wv assert user:you:… --for-user</code>: the fact is marked as relayed, and every
+view shows who relayed it. An agent must never use that to unblock its own work
+on a guess — <code>wv help agent</code> says so in as many words, and without the
+flag an agent's assert of your fact is refused.</p>
+
+<h3>Routing work</h3>
+<ul>
+  <li><code>wv release &lt;item&gt;</code> — a person may free anyone's lease; the item
+      goes back to ready, remembering who had it.</li>
+  <li><code>wv register "…" --for claude:&lt;session&gt;</code> — create an item owned by
+      a particular agent.</li>
+  <li><code>wv show &lt;item&gt;</code> — one item's waits, asks, facts it makes, and
+      how its last lease ended (ran out, released, or ended by a new wait).</li>
+</ul>
+
+<h3>Setting it up once</h3>
+<ul>
+  <li><b>Tell your agents.</b> <code>wv help agent</code> prints the orientation for
+      a project's <code>CLAUDE.md</code>; it ships with the binary, so it cannot
+      drift from it.</li>
+  <li><b>Hear about new questions.</b> <code>notify=&lt;command&gt;</code> in the
+      store's <code>config</code> runs once for each new wait on one of your facts,
+      with <code>WEAVE_NOTIFY_FACT</code>, <code>_ASK</code>, <code>_TITLE</code>,
+      <code>_HOLDER</code> and friends in its environment (never spliced into the
+      command line). It has five seconds. Point it at whatever reaches you: a
+      desktop notification, a phone push, a log file.</li>
+  <li><b>After <code>/clear</code>.</b> A cleared session is a new agent. Its
+      predecessor's items stay with the old id until their leases run out;
+      <code>wv adopt &lt;old-session-id&gt;</code> hands them over now, with their
+      open asks.</li>
+</ul>
+
+<h2><span class="n">10.</span> Where to go next</h2>
+<ul>
+  <li><code>wv help agent</code> — what an agent needs to know, ready to paste.</li>
+  <li><a href="WEAVE.md">WEAVE.md</a> — the decisions behind weave, every command,
+      the log format, leases and wakes, the GitHub adapter, and the board snapshot.</li>
+  <li><a href="getting-started.html">weft, in ten minutes</a> — the graph of claims
+      about work that weave sits beside.</li>
+</ul>
+
+<footer>
+  weave — one static binary beside weft, no daemon unless you ask for the live board.
+  Examples verified by <code>cmd/wv/gettingstarted_test.go</code>.
+</footer>
+
+</div>
+</body>
+</html>
