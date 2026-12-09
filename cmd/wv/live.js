@@ -14,8 +14,11 @@
   async function drain() {
     if (drawing) return;
     drawing = true;
-    while (latest) { const next = latest; latest = null; await api.advance(next); }
-    drawing = false;
+    try {
+      while (latest) { const next = latest; latest = null; await api.advance(next); }
+    } finally {
+      drawing = false;
+    }
   }
 
   async function poll() {

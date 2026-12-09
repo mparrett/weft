@@ -33,8 +33,9 @@ const serveObserveTick = 30 * time.Second
 // boardServer answers the lanes page, the plain page and the snapshot, built
 // fresh from the log on every request: lease expiry and time: facts change
 // what is true without anything being written, so there is nothing to watch.
-// It never writes the log; the adapter's looks run on their own tick
-// (runServe), off the request path, so a dead network slows no request.
+// No request writes the log. The adapter's looks run on their own tick
+// (runServe), off the request path, so a dead network slows no request; like
+// the look ahead of any wv command, a look that finds a change records it.
 type boardServer struct {
 	e     *env
 	since time.Duration

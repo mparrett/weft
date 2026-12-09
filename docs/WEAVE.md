@@ -306,12 +306,12 @@ wv help agent
   the tables, `/board.json` the snapshot. It listens on `--addr` (default
   `127.0.0.1:0`, a free port, printed), and on a loopback address answers
   only requests whose Host names this machine (`localhost`, `*.localhost`, a
-  loopback IP). It never writes the log. The snapshot is rebuilt on every
+  loopback IP). No request writes the log. The snapshot is rebuilt on every
   request, since lease expiry and `time:` facts change state with nothing
   written; its ETag hashes everything but `at` and `since`, so a poll that
   finds nothing new gets `304`. The GitHub adapter looks on the server's own
   30-second tick (still at most once per freshness window per fact), never
-  on a request. The page is one file that
+  on a request, and records what changed as it does ahead of any command. The page is one file that
   loads nothing and can send nothing.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.

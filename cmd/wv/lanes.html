@@ -128,10 +128,12 @@ function geom(nCols, nRows, nDepots) {
 // A depot keeps the row it was first given within a drawing, so an agent
 // never jumps between the two snapshots; people sit below the agents. Live,
 // the drawing carries on from snapshot to snapshot, so the order already on
-// screen is kept and newcomers join the end.
+// screen is kept and newcomers join the end; one gone from both snapshots
+// gives its row up, so a board left open does not grow without end.
 const depotRow = {};
 function placeDepots(snaps, keep) {
-  const known = keep ? Object.keys(depotRow).sort((a, b) => depotRow[a] - depotRow[b]) : [];
+  const present = new Set(snaps.flatMap(s => (s.agents || []).map(a => a.id)));
+  const known = keep ? Object.keys(depotRow).filter(id => present.has(id)).sort((a, b) => depotRow[a] - depotRow[b]) : [];
   for (const k of Object.keys(depotRow)) delete depotRow[k];
   const agents = known.filter(id => !id.startsWith("user:")), people = known.filter(id => id.startsWith("user:"));
   for (const s of snaps) for (const a of s.agents || []) {
@@ -332,7 +334,9 @@ async function transition(prev, next) {
   const rowsBefore = JSON.stringify(depotRow);
   const nd = placeDepots([prev, next], chained);
   const need = { cols: Math.max(prev.columns.length, next.columns.length), rows: Math.max(rowsOf(prev), rowsOf(next)), nd };
-  if (chained) for (const k of Object.keys(need)) need[k] = Math.max(need[k], drawn.dims[k]);
+  // Columns and lanes only grow while chained, so the drawing does not jump
+  // each time a fact settles; a redraw (reload, replay) starts it afresh.
+  if (chained) for (const k of ["cols", "rows"]) need[k] = Math.max(need[k], drawn.dims[k]);
   let G, P;
   if (chained && JSON.stringify(need) === JSON.stringify(drawn.dims) && sameRows(rowsBefore)) {
     G = drawn.G; P = layout(prev, G);
@@ -427,12 +431,17 @@ if (!DATA) {
   // Every drawing goes through one queue, so a replay and a live update never overlap.
   let shown = DATA, last = null, queue = Promise.resolve();
   const btn = document.getElementById("replay");
-  const enqueue = job => (queue = queue.then(async () => { btn.disabled = true; try { await job(); } finally { btn.disabled = false; } }));
+  // A job that throws must not stop the queue: every later update would be
+  // dropped while the header still said "live".
+  const enqueue = job => (queue = queue.then(async () => { btn.disabled = true; try { await job(); } finally { btn.disabled = false; } })
+    .catch(err => console.error("weave lanes:", err)));
   btn.onclick = () => last && enqueue(() => transition(last.from, last.to));
   const advance = next => enqueue(async () => {
     if (next.version !== shown.version) { location.reload(); return; }
     last = { from: shown, to: next }; btn.hidden = false;
-    await transition(shown, next); shown = next;
+    const from = shown; shown = next;
+    // If the animation fails, draw the new snapshot plainly rather than stay on the old one.
+    try { await transition(from, next); } catch (err) { console.error("weave lanes:", err); show(next); }
   });
   // `wv board --serve` adds live.js, which feeds new snapshots through this.
   window.weaveLanes = { advance, status: t => { document.getElementById("live").textContent = t; } };
