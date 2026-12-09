@@ -349,7 +349,7 @@ func TestBoardPage(t *testing.T) {
 // one unreplaced and the page would silently show no data. Each page loads
 // nothing and can send nothing.
 func TestBoardTemplates(t *testing.T) {
-	for name, tmpl := range map[string]string{"board.html": boardTemplate, "roadway.html": roadwayTemplate} {
+	for name, tmpl := range map[string]string{"board.html": boardTemplate, "lanes.html": lanesTemplate} {
 		if n := strings.Count(tmpl, boardMarker); n != 1 {
 			t.Errorf("%s has %d markers, want 1", name, n)
 		}
@@ -361,25 +361,25 @@ func TestBoardTemplates(t *testing.T) {
 	}
 }
 
-// `wv board --roadway` writes the roadway beside the plain page, with the
+// `wv board --lanes` writes the lanes page beside the plain page, with the
 // same snapshot inside, and leaves the plain page alone.
-func TestBoardRoadwayPage(t *testing.T) {
+func TestBoardLanesPage(t *testing.T) {
 	dir := scratch(t)
 	r := newRunner(t)
 	hostile := `</script><script>alert(1)</script>`
 	r.id(hostile)
 
 	plain := strings.TrimSpace(r.ok("board"))
-	out := strings.TrimSpace(r.ok("board", "--roadway"))
-	if want := filepath.Join(dir, "cache", "weave", "roadway.html"); out != want {
+	out := strings.TrimSpace(r.ok("board", "--lanes"))
+	if want := filepath.Join(dir, "cache", "weave", "lanes.html"); out != want {
 		t.Errorf("default path %q, want %q", out, want)
 	}
 	page, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(page, []byte("<title>weave roadway</title>")) {
-		t.Error("--roadway did not write the roadway page")
+	if !bytes.Contains(page, []byte("<title>weave lanes</title>")) {
+		t.Error("--lanes did not write the lanes page")
 	}
 	if bytes.Contains(page, []byte(boardMarker)) || bytes.Contains(page, []byte(hostile)) {
 		t.Error("the marker was not replaced, or a title reached the page unescaped")
@@ -390,7 +390,7 @@ func TestBoardRoadwayPage(t *testing.T) {
 	if p, _ := os.ReadFile(plain); !bytes.Contains(p, []byte("<title>weave board</title>")) {
 		t.Error("the plain page was overwritten")
 	}
-	if code, _, _ := r.run("board", "--json", "--roadway"); code != exitUsage {
-		t.Errorf("--json with --roadway exited %d, want %d", code, exitUsage)
+	if code, _, _ := r.run("board", "--json", "--lanes"); code != exitUsage {
+		t.Errorf("--json with --lanes exited %d, want %d", code, exitUsage)
 	}
 }

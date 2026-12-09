@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>weave roadway</title>
+<title>weave lanes</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -15,60 +15,60 @@
             --user:#ee8a3a; --ok:#4fbf80; --bad:#e0605a; --adapter:#7f9bb8; }
   }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 system-ui, -apple-system, sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 system-ui, -apple-system, sans-serif; }
   header { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 18px; padding:16px 22px 8px; }
-  h1 { font-size:17px; margin:0; font-weight:650; }
+  h1 { font-size:19px; margin:0; font-weight:650; }
   .meta { color:var(--muted); }
   .sum b { font-weight:650; }
   .sum .you { color:var(--user); }
   .sum .bad { color:var(--bad); }
   button { background:transparent; color:inherit; border:1px solid var(--mark); border-radius:999px; padding:3px 12px; font:inherit; cursor:pointer; }
   button:disabled { opacity:.4; cursor:default; }
-  #wrap { position:relative; margin:0 22px 22px; overflow:hidden; border-radius:18px; background:var(--panel); }
+  #wrap { cursor:default; user-select:none; -webkit-user-select:none; position:relative; margin:0 22px 22px; overflow:hidden; border-radius:18px; background:var(--panel); }
   #stage { position:absolute; left:0; top:0; transform-origin:0 0; }
-  .colh { position:absolute; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); }
-  .band { position:absolute; height:34px; border-radius:17px; background:var(--lane); }
+  .colh { position:absolute; font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); }
+  .band { position:absolute; height:40px; border-radius:20px; background:var(--lane); }
   .road { position:absolute; background:var(--road); border-radius:12px; }
   /* Items: soft capsules with a stronger nose, pointing the way they travel. */
-  .car { position:absolute; left:0; top:0; width:124px; height:30px; border-radius:11px 17px 17px 11px; z-index:3; will-change:transform;
-         background:color-mix(in srgb, var(--c, #888) 20%, var(--panel)); color:var(--ink); padding:3px 22px 3px 9px; overflow:hidden; }
-  .car::after { content:""; position:absolute; right:0; top:0; bottom:0; width:16px; border-radius:0 17px 17px 0;
+  .car { position:absolute; left:0; top:0; width:148px; height:36px; border-radius:12px 19px 19px 12px; z-index:3; will-change:transform;
+         background:color-mix(in srgb, var(--c, #888) 20%, var(--panel)); color:var(--ink); padding:3px 22px 3px 10px; overflow:hidden; }
+  .car::after { content:""; position:absolute; right:0; top:0; bottom:0; width:16px; border-radius:0 19px 19px 0;
                 background:color-mix(in srgb, var(--c, #888) 55%, var(--panel)); }
-  .car .t { font-size:11px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:13px; }
-  .car .s { font-size:9.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:11px; }
+  .car .t { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:16px; }
+  .car .s { font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:13px; }
   .car .pips { position:absolute; right:20px; top:4px; display:flex; gap:2px; }
   .car .pips i { width:5px; height:5px; border-radius:50%; background:var(--faint); }
   .car .pips i.on { background:var(--ok); }
-  .more { position:absolute; left:0; top:0; z-index:3; font-size:10px; color:var(--muted); background:var(--lane); border-radius:9px; padding:0 6px; }
+  .more { position:absolute; left:0; top:0; z-index:3; font-size:11px; color:var(--muted); background:var(--lane); border-radius:9px; padding:0 6px; }
   /* Facts: a beacon at the head of a column, a thin rule down it, a bar across each lane that waits on it. */
   .head { position:absolute; left:0; top:0; width:0; height:0; z-index:1; transition: opacity .5s; }
   .head .dot { position:absolute; left:-6px; top:-6px; width:12px; height:12px; border-radius:4px; transform:rotate(45deg); background:var(--fc); transition:background .4s; }
   .head .rule { position:absolute; left:-.5px; top:10px; width:1px; background:color-mix(in srgb, var(--fc) 35%, transparent); }
   .head .lbl { position:absolute; left:6px; bottom:10px; white-space:nowrap; transform-origin:0 100%; transform:rotate(-36deg);
-               font:10.5px ui-monospace, Menlo, monospace; color:var(--fc); }
-  .head .k { font:9.5px system-ui, sans-serif; color:var(--muted); margin-left:6px; }
+               font:12px ui-monospace, Menlo, monospace; color:var(--fc); }
+  .head .k { font:11px system-ui, sans-serif; color:var(--muted); margin-left:6px; }
   .head.orphan .lbl { text-decoration: underline dotted; }
-  .bar { position:absolute; left:0; top:0; width:7px; height:38px; border-radius:4px; z-index:2; background:var(--fc);
+  .bar { position:absolute; left:0; top:0; width:8px; height:44px; border-radius:4px; z-index:2; background:var(--fc);
          transition: opacity .5s; }
   .bar::before { content:""; position:absolute; inset:0; border-radius:4px; background:inherit; transform-origin:50% 100%; transition: transform .5s ease-in-out; }
   .bar.open { background:transparent; }
   .bar.open::before { background:var(--fc); transform: rotate(-90deg); opacity:.45; }
   /* Agents and people: plain rounded blocks; a quiet one fades. */
-  .depot { position:absolute; left:0; top:0; width:118px; height:36px; border-radius:12px; z-index:2; padding:4px 10px;
+  .depot { position:absolute; left:0; top:0; width:130px; height:40px; border-radius:12px; z-index:2; padding:4px 10px;
            background:color-mix(in srgb, var(--c) 18%, var(--panel)); box-shadow: inset 4px 0 0 var(--c); transition: opacity .5s; }
-  .depot .n { font-size:11.5px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .depot .s { font-size:9.5px; color:var(--muted); }
+  .depot .n { font-size:13px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .depot .s { font-size:11px; color:var(--muted); }
   .depot.quiet { opacity:.5; }
   .token { position:absolute; left:0; top:0; z-index:5; padding:1px 8px; border-radius:9px; background:var(--ok); color:var(--panel);
-           font:600 10px ui-monospace, Menlo, monospace; white-space:nowrap; }
+           font:600 11.5px ui-monospace, Menlo, monospace; white-space:nowrap; }
   .token.relayed { background:var(--user); }
-  .note { position:absolute; font-size:10px; color:var(--faint); white-space:nowrap; }
+  .note { position:absolute; font-size:11px; color:var(--faint); white-space:nowrap; }
   #empty { padding:40px; color:var(--muted); }
 </style>
 </head>
 <body>
 <header>
-  <h1>weave roadway</h1>
+  <h1>weave lanes</h1>
   <span class="meta" id="meta"></span>
   <span class="sum" id="sum"></span>
   <button id="replay" hidden>replay the change</button>
@@ -76,7 +76,7 @@
 <div id="wrap"><div id="stage"></div></div>
 <noscript>This page needs JavaScript to draw the snapshot embedded in it.</noscript>
 <script>
-// The roadway (docs/WEAVE.md D13), drawn from the snapshot `wv board --json`
+// The lanes page (docs/WEAVE.md D13), drawn from the snapshot `wv board --json`
 // documents (§5). Items travel left to right: waiting in lanes behind the
 // facts they wait on, then ready, then doing beside their agent. Each unmet
 // fact is a column; a lane is one exact set of unmet waits, with a bar in
@@ -86,8 +86,10 @@
 // fact names are other people's text, never markup.
 //
 // The page loads nothing and sends nothing. To show change it keeps the last
-// snapshot it drew in this browser's localStorage; when the page is written
-// again and reloaded, it animates from that snapshot to the new one.
+// snapshot it drew in this browser's localStorage, keyed by the file's path so
+// pages written from different stores or to different files never mix; when
+// the page is written again and reloaded, it animates from that snapshot to
+// the new one.
 const DATA = /*BOARD_DATA*/null;
 
 // ---------- helpers ----------
@@ -99,19 +101,19 @@ const factColor = c => c.dead || c.orphan ? "var(--bad)" : c.fact.startsWith("us
   : (c.producers || []).some(p => p.kind === "adapter") ? "var(--adapter)" : "var(--muted)";
 
 // ---------- geometry ----------
-const CW = 124, CH = 30, ROW = 46, TOP = 168, QUEUE = 3;
+const CW = 148, CH = 36, ROW = 52, TOP = 190, QUEUE = 3;
 function geom(nCols, nRows, nDepots) {
   const G = {};
   G.WEST = 22;
   G.GATE = G.WEST + 24 + QUEUE * (CW + 10) + 10;
-  G.col = i => G.GATE + 24 + i * 46;
+  G.col = i => G.GATE + 26 + i * 52;
   G.READY = Math.max(G.col(Math.max(nCols, 1) - 1) + 80, G.GATE + 150) + CW / 2;
   G.READY2 = G.READY + CW + 10;
   G.MID = G.READY2 + CW / 2 + 28;
   G.BAY = G.MID + 28 + CW / 2;
   G.BAY2 = G.BAY + CW + 10;
   G.DEPOT = G.BAY2 + CW / 2 + 24;
-  G.EAST = G.DEPOT + 118 + 26;
+  G.EAST = G.DEPOT + 130 + 26;
   G.W = G.EAST + 24;
   G.rows = Math.max(nRows, nDepots, 3);
   G.row = r => TOP + r * ROW;
@@ -177,7 +179,7 @@ function drawGround(G) {
   road(G.WEST - 9, G.ROAD - 9, G.EAST - G.WEST + 18, 18);
   road(G.WEST - 9, TOP - 20, 18, G.ROAD - TOP + 29);
   road(G.MID - 9, G.EXIT - 9, G.W - G.MID + 9, 18);
-  for (let r = 0; r < G.rows; r++) { const b = make("div", "band"); Object.assign(b.style, { left: G.WEST + "px", top: G.row(r) - 17 + "px", width: G.MID - G.WEST + "px" }); stage.appendChild(b); }
+  for (let r = 0; r < G.rows; r++) { const b = make("div", "band"); Object.assign(b.style, { left: G.WEST + "px", top: G.row(r) - 20 + "px", width: G.MID - G.WEST + "px" }); stage.appendChild(b); }
   // Zone names sit just above the lanes; the slanted fact names own the space higher up.
   const label = (x, t) => { const d = make("div", "colh", t); d.style.left = x + "px"; d.style.top = TOP - 44 + "px"; stage.appendChild(d); };
   label(G.WEST + 6, "waiting"); label(G.READY - CW / 2, "ready"); label(G.BAY - CW / 2, "doing");
@@ -235,7 +237,7 @@ function depotEl(a, G) {
   let e = el["depot\u0000" + a.id];
   if (!e) { e = el["depot\u0000" + a.id] = make("div", "depot"); e.append(make("div", "n"), make("div", "s")); stage.appendChild(e); }
   e.style.setProperty("--c", hueOf(a.id));
-  e.style.transform = `translate(${G.DEPOT}px, ${G.row(depotRow[a.id]) - 18}px)`;
+  e.style.transform = `translate(${G.DEPOT}px, ${G.row(depotRow[a.id]) - 20}px)`;
   e.querySelector(".n").textContent = short(a.id);
   e.querySelector(".s").textContent = a.kind === "user" ? "person" : a.live ? "agent" : "agent · quiet";
   e.classList.toggle("quiet", a.kind === "agent" && !a.live);
@@ -245,7 +247,7 @@ function paint(snap, G) {
   const L = layout(snap, G);
   for (const a of snap.agents) if (depotRow[a.id] != null) depotEl(a, G);
   for (const h of Object.values(L.heads)) { const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`; e.style.opacity = ""; }
-  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c)); put(e, b.x, b.y, 7, 38); e.style.opacity = ""; }
+  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c)); put(e, b.x, b.y, 8, 44); e.style.opacity = ""; }
   for (const m of L.more) { const d = make("div", "more", `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
   for (const [id, p] of Object.entries(L.cars)) { const e = carEl(L.items[id]); put(e, p.x, p.y, CW, CH); e.style.opacity = 1; pos[id] = p; }
   summary(snap);
@@ -253,15 +255,36 @@ function paint(snap, G) {
 }
 
 // ---------- motion ----------
+// Rounds each corner of a route into a short curve, so nothing turns on the spot.
+function smooth(pts, R = 26) {
+  if (pts.length < 3) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    const d1 = Math.hypot(b.x - a.x, b.y - a.y), d2 = Math.hypot(c.x - b.x, c.y - b.y);
+    const r = Math.min(R, d1 / 2, d2 / 2);
+    if (r < 2) { out.push(b); continue; }
+    const p0 = { x: b.x - (b.x - a.x) / d1 * r, y: b.y - (b.y - a.y) / d1 * r };
+    const p2 = { x: b.x + (c.x - b.x) / d2 * r, y: b.y + (c.y - b.y) / d2 * r };
+    for (let k = 0; k <= 6; k++) {
+      const t = k / 6, u = 1 - t;
+      out.push({ x: u * u * p0.x + 2 * u * t * b.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * b.y + t * t * p2.y });
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
 // Moves an element through waypoints at a steady speed, so a long route takes
 // longer than a short hop.
-function along(e, pts, w, h, fade) {
+function along(e, route, w, h, fade, born) {
+  const pts = smooth(route);
   let total = 0; const len = [0];
   for (let i = 1; i < pts.length; i++) { total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); len.push(total); }
   const frames = pts.map((p, i) => ({ transform: `translate(${p.x - w / 2}px, ${p.y - h / 2}px)`, offset: len[i] / (total || 1) }));
-  if (fade) frames[frames.length - 1].opacity = 0;
-  const a = e.animate(frames, { duration: Math.max(450, total / 0.56), easing: "ease-in-out", fill: "forwards" });
-  return a.finished.then(() => { a.cancel(); const p = pts[pts.length - 1]; put(e, p.x, p.y, w, h); if (fade) e.style.opacity = 0; });
+  if (fade) { frames[frames.length - 1].opacity = 0; frames[0].opacity = 1; }
+  if (born) { frames[0].opacity = 0; frames[frames.length - 1].opacity = 1; }
+  const a = e.animate(frames, { duration: Math.max(500, total / 0.5), easing: "cubic-bezier(.45,.05,.35,1)", fill: "forwards" });
+  return a.finished.then(() => { const p = pts[pts.length - 1]; put(e, p.x, p.y, w, h); e.style.opacity = fade ? 0 : 1; a.cancel(); });
 }
 function route(G, from, to, it) {
   if (!from) {
@@ -288,7 +311,7 @@ async function token(s, L, G) {
   stage.appendChild(e);
   const w = e.offsetWidth, ht = e.offsetHeight, r = depotRow[s.by];
   const pts = r != null
-    ? [{ x: G.DEPOT + 118, y: G.row(r) }, { x: G.EAST, y: G.row(r) }, { x: G.EAST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }]
+    ? [{ x: G.DEPOT + 130, y: G.row(r) }, { x: G.EAST, y: G.row(r) }, { x: G.EAST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }]
     : [{ x: G.WEST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }];
   put(e, pts[0].x, pts[0].y, w, ht);
   await along(e, pts, w, ht);
@@ -306,12 +329,14 @@ async function transition(prev, next) {
   // 1. Facts settled since the last snapshot drive in and lift their columns.
   for (const s of next.settled.filter(s => s.at > prev.at).sort((a, b) => (a.at < b.at ? -1 : 1))) await token(s, P, G);
   // 2. New columns and bars appear, so arriving cars have something to queue behind.
+  // A column that stays but changes position slides there; a new one fades in where it stands.
+  const glide = "transform .8s cubic-bezier(.45,.05,.35,1), opacity .5s";
   for (const [f, h] of Object.entries(N.heads)) {
-    const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`;
+    const e = headEl(h.c, G); if (P.heads[f]) e.style.transition = glide; e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`;
     if (!P.heads[f]) requestAnimationFrame(() => e.style.opacity = "");
   }
   for (const [k, b] of Object.entries(N.bars)) {
-    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c)); e.classList.remove("open"); put(e, b.x, b.y, 7, 38);
+    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c)); if (P.bars[k]) e.style.transition = glide; e.classList.remove("open"); put(e, b.x, b.y, 8, 44);
     requestAnimationFrame(() => e.style.opacity = "");
   }
   // 3. Items drive to where the new snapshot puts them; finished ones leave along the top.
@@ -326,16 +351,22 @@ async function transition(prev, next) {
     }
     if (from && Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1) continue;
     const r = route(G, from, to, it), start = r.start || from;
-    put(e, start.x, start.y, CW, CH); e.style.opacity = 1;
-    moves.push(along(e, [start, ...r.pts], CW, CH));
+    put(e, start.x, start.y, CW, CH);
+    moves.push(along(e, [start, ...r.pts], CW, CH, false, !from));
   }
   // 4. Columns and bars nothing waits on any more fade once the cars are clear.
   await sleep(650);
   for (const f of Object.keys(P.heads)) if (!N.heads[f]) { const e = el["head\u0000" + f]; if (e) e.style.opacity = 0; }
   for (const k of Object.keys(P.bars)) if (!N.bars[k]) { const e = el["bar\u0000" + k]; if (e) e.style.opacity = 0; }
   await Promise.all(moves);
-  // Settle into the plain drawing of the new snapshot, at its own size.
-  show(next);
+  // Stay in this drawing rather than redraw at the new snapshot's own size,
+  // which would make the whole board jump once the cars have stopped.
+  await sleep(500);
+  for (const [k, e] of Object.entries(el)) if (e.style.opacity === "0") { e.remove(); delete el[k]; }
+  for (const k of Object.keys(pos)) if (!N.cars[k]) delete pos[k];
+  for (const [id, p] of Object.entries(N.cars)) pos[id] = p;
+  summary(next);
+  window.onresize = () => fit(G);
 }
 
 // ---------- header ----------
@@ -359,9 +390,9 @@ function show(snap) {
 }
 
 // ---------- start ----------
-const KEY = "weave-roadway:last";
+const KEY = "weave-lanes:" + location.pathname;
 if (!DATA) {
-  const msg = make("div", "", "No snapshot is embedded in this page. Write one with: wv board --roadway");
+  const msg = make("div", "", "No snapshot is embedded in this page. Write one with: wv board --lanes");
   msg.id = "empty"; wrap.replaceChildren(msg);
 } else {
   let prev = null;
@@ -375,7 +406,10 @@ if (!DATA) {
     btn.onclick = run;
     run();
   } else show(DATA);
-  try { localStorage.setItem(KEY, JSON.stringify(DATA)); } catch (_) { /* private browsing or full: the page still draws */ }
+  // Opening an older copy must not replace the newer snapshot already stored.
+  if (!prev || prev.at <= DATA.at) {
+    try { localStorage.setItem(KEY, JSON.stringify(DATA)); } catch (_) { /* private browsing or full: the page still draws */ }
+  }
 }
 </script>
 </body>
