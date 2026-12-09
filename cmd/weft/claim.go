@@ -52,16 +52,21 @@ func cmdClaim(e *env, args []string) int {
 		*holder = by
 	}
 
-	now := time.Now()
-	var expires time.Time
-	if !*noExpiry {
-		expires = now.Add(*ttl)
-	}
-
 	var node *graph.Node
 	var existing []*graph.Claim
 	var resolveErr error
 	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+		// Stamped under the lock, never before it. Writers serialize on the
+		// lock, so a stamp taken inside it is later than every event already
+		// committed; one taken outside can share a reading with a writer that
+		// committed while this one waited. Claim, release, claim in that
+		// window seal the second claim to the first one's id, and the fold
+		// drops it as a crash-retry (EVENTS.md §2.5).
+		now := time.Now()
+		var expires time.Time
+		if !*noExpiry {
+			expires = now.Add(*ttl)
+		}
 		g, err := graph.Fold(fold)
 		if err != nil {
 			return nil, err
@@ -135,11 +140,12 @@ func cmdRelease(e *env, args []string) int {
 		*holder = by
 	}
 
-	now := time.Now()
 	var node *graph.Node
 	var resolveErr error
 	var released *graph.Claim
 	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+		// Under the lock, for the reason cmdClaim gives.
+		now := time.Now()
 		g, err := graph.Fold(fold)
 		if err != nil {
 			return nil, err
