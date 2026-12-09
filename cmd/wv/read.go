@@ -133,6 +133,11 @@ type itemJSON struct {
 type leaseJSON struct {
 	Holder  string `json:"holder"`
 	Expires string `json:"expires"`
+	// TTLSeconds is the lease's length as taken, the measure of how much of
+	// it is left: a renewal puts expires about one length out again, so time
+	// left over it is "how close to lapsing", however long the item has been
+	// held, and a short --ttl take starts full like any other.
+	TTLSeconds int64 `json:"ttl_seconds"`
 	// Woken is true for a lease no event recorded: the item's last wait landed
 	// and it went back to its live last owner.
 	Woken bool `json:"woken,omitempty"`
@@ -181,7 +186,7 @@ func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
 		out.MarkedBy, out.MarkedAt = it.MarkBy, stamp(it.MarkAt)
 	}
 	if l := st.LeaseOf(it, now); l != nil {
-		out.Lease = &leaseJSON{Holder: l.Holder, Expires: stamp(l.Expires), Woken: l.Woken}
+		out.Lease = &leaseJSON{Holder: l.Holder, Expires: stamp(l.Expires), TTLSeconds: int64(l.Length / time.Second), Woken: l.Woken}
 	}
 	return out
 }

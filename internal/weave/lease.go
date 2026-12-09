@@ -29,6 +29,10 @@ type Lease struct {
 	Holder  string
 	At      time.Time
 	Expires time.Time
+	// Length is the lease as taken (or woken), before any renewal: the
+	// measure of how much of it is left, since a renewal puts Expires about
+	// one length out again.
+	Length time.Duration
 	// Woken marks a lease no event recorded: the item's last wait landed while
 	// its last owner was live, so it went straight back to them (D6).
 	Woken bool
@@ -146,6 +150,7 @@ func (s *State) LeaseOf(it *Item, now time.Time) *Lease {
 		l = &Lease{Holder: it.Owner, At: t, Expires: t.Add(it.ttl()), Woken: true}
 	}
 	out := *l
+	out.Length = l.Expires.Sub(l.At)
 	// Every renewal the holder wrote while the lease was live extends it.
 	rs := s.renewals[out.Holder]
 	i := sort.Search(len(rs), func(i int) bool { return !rs[i].at.Before(out.At) })

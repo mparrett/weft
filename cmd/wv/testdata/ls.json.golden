@@ -56,7 +56,8 @@
     "makes": [],
     "lease": {
       "holder": "claude:s1",
-      "expires": "2026-03-01T12:30:16Z"
+      "expires": "2026-03-01T12:30:16Z",
+      "ttl_seconds": 1800
     }
   }
 ]

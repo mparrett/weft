@@ -389,3 +389,21 @@ func TestRegisterTakeExcludesWaits(t *testing.T) {
 		}
 	}
 }
+
+// A lease reports its length as taken, so a page can tell how much is left:
+// a short --ttl take starts full, and a renewal does not change the measure.
+func TestLeaseReportsItsTakenLength(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("Update docs")
+	r.ok("take", id, "--ttl", "5m")
+	if l := r.item(id).Lease; l == nil || l.TTLSeconds != 300 {
+		t.Fatalf("lease after a 5m take: %+v, want ttl_seconds 300", l)
+	}
+	r.at(3 * time.Minute)
+	r.ok("mine") // the holder's call renews its lease
+	l := r.item(id).Lease
+	if l == nil || l.TTLSeconds != 300 || l.Expires <= "2026-03-01T12:05:00Z" {
+		t.Errorf("lease after a renewal: %+v, want ttl_seconds 300 and a later expiry", l)
+	}
+}
