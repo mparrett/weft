@@ -55,8 +55,8 @@ func TestLeaseExpiresOnReadWithNoWrite(t *testing.T) {
 	}
 }
 
-// D2: any wv call by the holder renews, but only once the lease is past half
-// its life, so calls inside that window append nothing.
+// D2: any wv call by the holder renews, but at most once per sixth of a TTL,
+// so calls inside that window append nothing.
 func TestHolderCallsRenewThrottled(t *testing.T) {
 	dir := scratch(t)
 	r := newRunner(t)
@@ -64,7 +64,7 @@ func TestHolderCallsRenewThrottled(t *testing.T) {
 	r.ok("take", id)
 	before := logBytes(t, dir)
 
-	for _, d := range []time.Duration{time.Minute, 5 * time.Minute, 14 * time.Minute} {
+	for _, d := range []time.Duration{time.Second, time.Minute, 4 * time.Minute} {
 		r.at(d)
 		r.ok("ls")
 	}
@@ -76,7 +76,7 @@ func TestHolderCallsRenewThrottled(t *testing.T) {
 	r.ok("ls")
 	after := logBytes(t, dir)
 	if n := bytes.Count(after, []byte("\n")) - bytes.Count(before, []byte("\n")); n != 1 {
-		t.Fatalf("a read past half the TTL appended %d events, want 1", n)
+		t.Fatalf("a read past the throttle appended %d events, want 1", n)
 	}
 	if last := lastEvent(t, dir); last.Kind() != "agent.seen" {
 		t.Errorf("renewal was written as %s", last.Kind())
@@ -96,6 +96,38 @@ func TestHolderCallsRenewThrottled(t *testing.T) {
 	r.at(51 * time.Minute)
 	if it := r.item(id); it.State != "ready" {
 		t.Errorf("renewed lease never expired: %s", it.State)
+	}
+}
+
+// A holder that calls a little more often than twice per TTL must keep its
+// lease: each call has to count, not only the ones near the end.
+func TestSparseCallsKeepTheLease(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("slow and steady")
+	r.ok("take", id)
+	for d := 14 * time.Minute; d <= 3*time.Hour; d += 16 * time.Minute {
+		r.at(d)
+		if it := r.item(id); it.State != "doing" {
+			t.Fatalf("lease lost at %v with a call every 16m: %s", d, it.State)
+		}
+	}
+}
+
+// A wait on a fact that is already true holds nothing up, so it must not end
+// a lease: nothing would ever hand the item back.
+func TestAnAlreadyMetWaitKeepsTheLease(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.ok("assert", "ci:green")
+	id := r.id("fix flake", "--take")
+	r.as("claude:s2")
+	r.ok("wait", id, "ci:green")
+	if it := r.item(id); it.State != "doing" || it.Lease.Holder != "claude:s1" {
+		t.Errorf("an already-met wait ended the lease: %+v", it)
+	}
+	if _, out, _ := r.run("next"); strings.Contains(out, "fix flake") {
+		t.Errorf("another agent was handed an item in progress:\n%s", out)
 	}
 }
 
@@ -309,6 +341,9 @@ func TestAdopt(t *testing.T) {
 			t.Errorf("adopt output missing %q:\n%s", want, out)
 		}
 	}
+	// Read as the operator from here: the new holder's own calls would renew
+	// the lease, and this is about what adoption alone does.
+	r.as("user:alex")
 	if it := r.item(held); it.State != "doing" || it.Lease.Holder != "claude:s2" {
 		t.Errorf("lease did not move: %+v", it)
 	}
@@ -317,7 +352,6 @@ func TestAdopt(t *testing.T) {
 	}
 	// The lease keeps the time it had, it does not restart.
 	r.at(31 * time.Minute)
-	r.as("user:alex")
 	if it := r.item(held); it.State != "ready" {
 		t.Errorf("an adopted lease outlived its expiry: %s", it.State)
 	}

@@ -136,7 +136,8 @@ Rules the fold keeps:
   assertion. A calendar day starts at the reader's local midnight; an RFC 3339
   instant is exact.
 - **Unknown kinds are ignored**, as in weft.
-- **A new wait ends the lease** and keeps the owner. A repeated wait does not.
+- **A new wait ends the lease** and keeps the owner. A repeated wait does not,
+  and neither does a wait on a fact that is already true.
 - **An item with an unmet wait has no lease**, whatever the log says: a
   `lease.take` on a waiting item is recorded and has no effect while it waits.
 
@@ -151,9 +152,11 @@ None of this is stored; each read derives it at its own now.
   after expiry revives nothing. An expired lease leaves the item ready, owned
   by whoever held it.
 - **Renewal.** Every `wv` command except `env` first checks whether the caller
-  is due an `agent.seen`: a lease of theirs has under half the TTL left, or
-  they are an agent that owns a waiting item and has written nothing for half
-  a TTL. Inside that half-TTL window calls append nothing, however many.
+  is due an `agent.seen`: a lease of theirs was last extended more than a
+  sixth of a TTL ago, or they are an agent that owns a waiting item and has
+  written nothing for that long. Inside that window calls append nothing,
+  however many. So a holder keeps its lease as long as it never goes more than
+  five sixths of a TTL between calls.
 - **Live.** An agent is live at a moment if it wrote any event within one TTL
   before it. The log is the only evidence; nothing asks the process table.
 - **Wake (D6).** An item's wake time is the latest moment a fact it was

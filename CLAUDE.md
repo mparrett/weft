@@ -176,7 +176,7 @@ A second binary, `cmd/wv`, lives here: items that wait on facts
   `lease` field is only the last one an event recorded. Anything that asks
   "who is doing this" goes through `LeaseOf` or `StateOf`.
 - **`env.touch` runs before every command and must never change its outcome**
-  (`cmd/wv/lease.go`). It renews the caller's leases, throttled to half a TTL;
+  (`cmd/wv/lease.go`). It renews the caller's leases, throttled to a sixth of a TTL;
   dropping the throttle makes every read a write. `wv env` is exempt.
 - **A relayed `user:` fact is marked in `factProvenance` and nowhere else**
   (`cmd/wv/read.go`). A new view that prints a settled fact without going

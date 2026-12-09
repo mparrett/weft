@@ -152,8 +152,12 @@ func (s *State) Apply(e event.Event) error {
 			return nil
 		}
 		// A new wait ends the lease and keeps the owner (D2): the holder is
-		// saying it cannot go on, and the item should come back to it.
-		if it.addWait(Wait{Fact: e.Str("fact"), Ask: e.Str("ask"), At: at, By: e.Str("by")}) {
+		// saying it cannot go on, and the item should come back to it. A wait
+		// on a fact that is already true holds nothing up, and it would never
+		// wake the item either, so ending the lease for it would drop work in
+		// progress into ready with its holder none the wiser.
+		fact := e.Str("fact")
+		if it.addWait(Wait{Fact: fact, Ask: e.Str("ask"), At: at, By: e.Str("by")}) && !s.Met(fact, at) {
 			it.lease = nil
 		}
 	case KindItemDone, KindItemCancel:

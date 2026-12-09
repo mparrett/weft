@@ -11,16 +11,22 @@ import (
 	"github.com/mparrett/weft/internal/weave"
 )
 
+// renewEvery is the throttle on agent.seen, as a fraction of the TTL: a caller
+// that renewed within the last sixth of a TTL writes nothing. It also sets the
+// gap a holder can leave between calls and keep its lease, which is the rest:
+// five sixths. A larger fraction means fewer events and a shorter safe gap;
+// at one half, a holder calling every 16 minutes on a 30-minute lease lost it.
+const renewEvery = 6
+
 // needsSeen reports whether the actor is due an agent.seen: a lease of theirs
-// has under half its TTL left, or they own a waiting item and have not written
-// for half a TTL. The second case is what keeps an agent that only polls live,
-// so that the item it is waiting for comes back to it (D6) instead of landing
-// in ready. The half-TTL threshold is the throttle: inside it, calls append
-// nothing, however many there are.
+// was last extended more than a sixth of a TTL ago, or they own a waiting item
+// and have not written for that long. The second case is what keeps an agent
+// that only polls live, so that the item it is waiting for comes back to it
+// (D6) instead of landing in ready.
 func needsSeen(st *weave.State, by string, now time.Time, ttl time.Duration) bool {
 	waiting := false
 	for _, it := range st.OwnedBy(by) {
-		if l := st.LeaseOf(it, now); l != nil && l.Holder == by && l.Expires.Sub(now) < ttl/2 {
+		if l := st.LeaseOf(it, now); l != nil && l.Holder == by && l.Expires.Sub(now) < ttl-ttl/renewEvery {
 			return true
 		}
 		if st.StateOf(it, now) == weave.StateWaiting {
@@ -31,7 +37,7 @@ func needsSeen(st *weave.State, by string, now time.Time, ttl time.Duration) boo
 		return false
 	}
 	last, ok := st.LastSeen(by, now)
-	return !ok || now.Sub(last) >= ttl/2
+	return !ok || now.Sub(last) >= ttl/renewEvery
 }
 
 // touch renews the caller's leases (D2: any wv call by the holder renews).
