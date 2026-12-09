@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>weave board</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 1.5rem; max-width: 72rem; }
+  h1 { font-size: 1.2rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1rem; margin: 1.75rem 0 .4rem; }
+  p.meta, td.dim, .dim { color: GrayText; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: top; padding: .3rem .7rem .3rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+  th { font-weight: 600; white-space: nowrap; }
+  code { font: 12.5px ui-monospace, monospace; }
+  .flag { font-weight: 600; }
+  .empty { color: GrayText; font-style: italic; }
+</style>
+</head>
+<body>
+<h1>weave board</h1>
+<p class="meta" id="meta"></p>
+<div id="board"></div>
+<noscript>This page needs JavaScript to show the snapshot embedded in it.</noscript>
+<script>
+// Placeholder page. It draws the snapshot `wv board --json` documents
+// (docs/WEAVE.md §5) as plain tables and nothing more; the snapshot is the
+// product, and a richer page replaces this one against the same data.
+//
+// Everything from the snapshot goes in through textContent. It is other
+// people's titles and fact names, never markup.
+const DATA = /*BOARD_DATA*/null;
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  if (cls) n.className = cls;
+  return n;
+}
+
+function section(root, title, headers, rows) {
+  root.appendChild(el("h2", title + " (" + rows.length + ")"));
+  if (rows.length === 0) { root.appendChild(el("p", "none", "empty")); return; }
+  const table = el("table"), head = el("tr");
+  headers.forEach(h => head.appendChild(el("th", h)));
+  table.appendChild(head);
+  rows.forEach(cells => {
+    const tr = el("tr");
+    cells.forEach(c => {
+      const td = el("td");
+      if (c instanceof Node) td.appendChild(c); else td.textContent = c === undefined || c === null ? "" : String(c);
+      tr.appendChild(td);
+    });
+    table.appendChild(tr);
+  });
+  root.appendChild(table);
+}
+
+function code(text) { return el("code", text); }
+function short(id) { return (id || "").slice(0, 7); }
+
+function settledText(s) {
+  if (!s) return "";
+  let t = "by " + s.by;
+  if (s.for_user) t += " FOR user " + s.for_user + " (relayed)";
+  if (s.seen_by) t += ", seen by " + s.seen_by;
+  return t;
+}
+
+function waitsCell(item) {
+  const wrap = el("div");
+  (item.waits || []).forEach(w => {
+    const line = el("div");
+    line.appendChild(document.createTextNode(w.met ? "[x] " : "[ ] "));
+    line.appendChild(code(w.fact));
+    const note = w.met ? settledText(w.settled) : (w.ask ? "ask: " + w.ask : "");
+    if (note) line.appendChild(el("span", "  " + note, "dim"));
+    wrap.appendChild(line);
+  });
+  return wrap;
+}
+
+function itemRow(item, extra) {
+  return [code(short(item.id)), item.title, item.ns, item.owner].concat(extra || []);
+}
+
+function render(d) {
+  const root = document.getElementById("board");
+  document.getElementById("meta").textContent =
+    "snapshot at " + d.at + " · done and settled since " + d.since + " · schema v" + d.version;
+
+  section(root, "Facts waited on", ["fact", "since", "waiters", "releases", "can be made true by", ""],
+    d.columns.map(c => [
+      code(c.fact), c.since, c.waiters, c.releases,
+      c.producers.map(p => p.who).join(", ") || "nobody",
+      el("span", [c.orphan ? "ORPHAN" : "", c.dead ? "DEAD: " + (c.detail || "") : (c.detail || "")].filter(Boolean).join(" · "), c.orphan || c.dead ? "flag" : "dim"),
+    ]));
+
+  const laneRows = [];
+  d.lanes.forEach(l => l.items.forEach((it, i) =>
+    laneRows.push([i === 0 ? code(l.key) : "", code(short(it.id)), it.title, it.ns, it.owner, waitsCell(it)])));
+  section(root, "Waiting, by lane", ["lane (unmet waits)", "id", "title", "repo", "owner", "waits"], laneRows);
+
+  section(root, "Ready", ["id", "title", "repo", "last owner"], d.ready.map(it => itemRow(it)));
+
+  const doing = [];
+  d.doing.forEach(bay => bay.items.forEach(it =>
+    doing.push([bay.agent, code(short(it.id)), it.title, it.ns,
+      it.lease ? it.lease.expires + (it.lease.woken ? " (woken)" : "") : ""])));
+  section(root, "Doing", ["agent", "id", "title", "repo", "lease until"], doing);
+
+  section(root, "Done or cancelled", ["id", "title", "repo", "state", "at", "by"],
+    d.done.map(it => [code(short(it.id)), it.title, it.ns, it.state, it.marked_at, it.marked_by]));
+
+  section(root, "Facts settled", ["fact", "at", "how"],
+    d.settled.map(s => [code(s.fact), s.at,
+      settledText(s) + (s.item ? ", by finishing " + short(s.item) : "")]));
+
+  section(root, "Agents and people", ["id", "kind", "live", "last seen", "doing", "ready", "waiting"],
+    d.agents.map(a => [a.id, a.kind, a.live === undefined ? "" : (a.live ? "yes" : "no"), a.last_seen || "", a.doing, a.ready, a.waiting]));
+}
+
+if (DATA) render(DATA);
+else document.getElementById("meta").textContent = "No snapshot is embedded in this page. Write one with: wv board";
+</script>
+</body>
+</html>

@@ -192,6 +192,11 @@ A second binary, `cmd/wv`, lives here: items that wait on facts
   `wv observe` turns it into exit 7.
 - **Tests never reach GitHub**: `scratch` sets `WEAVE_OBSERVE_EVERY=off`, and
   adapter tests swap `ghRun` for a stub with `withGH`.
+- **`wv board --json` is a contract with a page built elsewhere**
+  (`docs/WEAVE.md` §5). Removing, renaming or re-meaning a field bumps
+  `boardVersion`; the ordering rules (columns first-seen, lanes busiest first)
+  live in `buildBoard`, not in the page. `board.html` carries the marker
+  `/*BOARD_DATA*/null` exactly once.
 - **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
   Splicing a title or an ask into the command line is shell injection by
   whoever registers an item.

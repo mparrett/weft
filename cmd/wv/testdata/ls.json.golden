@@ -10,7 +10,15 @@
     "waits": [
       {
         "fact": "pr:acme/api#212:fixes-pushed",
-        "met": true
+        "met": true,
+        "settled": {
+          "fact": "pr:acme/api#212:fixes-pushed",
+          "true": true,
+          "by": "claude:s1",
+          "at": "2026-03-01T12:00:21Z",
+          "source": "asserted",
+          "item": "60ba0f9dcc89d3d033823fbb5cf09a953a23d6ac4088668321801eb005a9b141"
+        }
       },
       {
         "fact": "time:2026-03-02T00:00:00Z",

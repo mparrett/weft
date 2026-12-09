@@ -34,6 +34,8 @@ func scratch(t *testing.T) string {
 	// No test reaches GitHub by accident: the adapter tests turn looking back
 	// on with a stubbed gh.
 	t.Setenv("WEAVE_OBSERVE_EVERY", "off")
+	// `wv board` writes under the cache dir by default.
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	return dir
 }
 

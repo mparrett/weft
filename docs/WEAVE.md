@@ -103,7 +103,7 @@ expected failure in use; `wv orphans` is the guard.
 | D5 `wv waiting`: a user's unmet facts, ranked | built |
 | D10 `mine`, `who`, `orphans`; producers derived | built |
 | D11 GitHub adapter: `merged`, `closed`, `approved`, `ci-green` | built |
-| D13 board | not yet |
+| D13 board: the snapshot (`wv board --json`, §5) and a placeholder page. The roadway page itself is drawn elsewhere, against the snapshot | built |
 
 ## 3. Storage and events
 
@@ -223,6 +223,9 @@ Any other predicate under such a ref is a plain fact that someone asserts.
   the pass. Only `wv observe` tries every one and reports a failure as an exit
   code (`7`); observations of the pull requests it did reach are still
   written, so `7` is the one nonzero exit that may have written something.
+- **`approved` needs a review on GitHub.** A pull request reviewed only
+  somewhere else, such as by an agent's local review, has no GitHub review and
+  is never `approved`. Wait on a plain fact that reviewer asserts instead.
 - **Facts only.** The adapter writes `fact.observe` and nothing else. It never
   creates, takes or closes an item.
 
@@ -252,6 +255,7 @@ wv waiting [--on handle]
 wv who <fact>
 wv orphans
 wv observe
+wv board [--json] [-o file] [--since duration]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -291,6 +295,10 @@ wv env
   mentioned is not an error.
 - `orphans` lists the unmet, waited-on facts with no producer at all. It is
   the guard against a waiter and a maker spelling one fact two ways.
+- `board` writes the page to `$XDG_CACHE_HOME/weave/board.html` (`~/.cache`
+  if unset) and prints the path; `-o` names another file, `-o -` prints the
+  page. `--json` prints the snapshot instead (§5). The page is one file that
+  loads nothing and can send nothing.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.
 - `done` and `assert` print what they asserted and which items they woke.
@@ -313,3 +321,71 @@ environment; nothing from the log is spliced into the command line. It has five
 seconds, after which everything it started is killed; its output goes to stderr, and its failure is reported there without
 changing the exit code. Unset by default. The caller's workstream is `--workstream`, else
 `$WEAVE_WORKSTREAM`; `wv` never asks another tool for it.
+
+## 5. The board snapshot
+
+`wv board --json` prints one document: everything the roadway (D13) draws, at
+one instant. `wv board` writes one HTML file with the same document inside it,
+by replacing the single marker `/*BOARD_DATA*/null` in the embedded template
+(`cmd/wv/board.html`). The template shipped here is a placeholder that prints
+the snapshot as tables; a page that draws the roadway reads the same document
+and needs nothing else.
+
+`version` is `1`. A field removed, renamed or changed in meaning bumps it; a
+field added does not.
+
+```
+{ "version": 1,
+  "at":    "<the reader's clock, read once for the whole snapshot>",
+  "since": "<start of the window done and settled are drawn from>",
+  "columns": [ { "fact", "since", "waiters": n, "releases": n,
+                 "orphan": bool, "dead": bool, "detail"?: "<the adapter's last look>",
+                 "producers": [ { "kind": "item|user|adapter|clock", "who", "item"? } ] } ],
+  "lanes":   [ { "key", "waits": [fact], "items": [item] } ],
+  "ready":   [ item ],
+  "doing":   [ { "agent", "items": [item] } ],
+  "done":    [ item ],
+  "settled": [ { "fact", "at", "by", "source", "for_user"?, "item"?, "seen_by"? } ],
+  "agents":  [ { "id", "kind": "agent|user|adapter|clock",
+                 "last_seen"?, "live"?: bool, "doing": n, "ready": n, "waiting": n } ] }
+```
+
+An `item` is the object `wv ls --json` prints. Each of its `waits` carries
+`met`, and a met wait carries `settled`: how the fact became true, with the
+same `by`, `source`, `for_user` and `seen_by` as below. A page never has to
+look a fact up in `settled[]` to draw a car's progress.
+
+- **`columns`** are the unmet facts some open item waits on, in the order they
+  were first waited on. A met fact is not a column. `releases` is the number
+  of waiters for which it is the only unmet wait. `orphan` is `wv orphans`'
+  answer. `dead` means the adapter saw that the fact can no longer come true
+  as named (§3.2), and `detail` is what it saw; a dead fact stays a column
+  while something waits on it.
+- **`lanes`** group the waiting items by their exact set of *unmet* waits, so
+  an item moves lane as its facts land. `waits` is that set in column order,
+  and `key` is those names joined by one space (a fact name holds no
+  whitespace), stable for as long as the set is. Lanes with the most items
+  come first; equal lanes keep the order their first item was registered in.
+- **`ready`** is in log order. **`doing`** has one entry per holder, in the
+  order of each holder's first item.
+- **`done`** is the items marked done or cancelled inside the window, newest
+  first. **`settled`** is the facts that became true inside it, newest first,
+  including `time:` facts the clock passed. The window is the last 24 hours by
+  the reader's clock; `--since <duration>` changes it. `settled[].at` and
+  `columns[].since` keep the log's sub-second precision, so a page that
+  replays what settled after the previous snapshot's `at` never sees a tie.
+- **`settled[].by`** is who made the fact true, and always equals some
+  `agents[].id`. For an observed fact it is `adapter:<name>` (`adapter:gh`),
+  and `seen_by` is the actor that happened to be reading. For a `time:` fact
+  it is `clock`. `for_user` marks a `user:` fact an agent relayed with
+  `--for-user`: `by` is then the agent, never the user.
+- **`agents`** is everyone the document names: each holder of an open item,
+  each producer of a column, everyone in `settled[].by`, and each user a fact
+  was relayed for. `kind` says which are sessions (`agent`), people (`user`),
+  an adapter, or the clock; they sort in that order, then by id. `live` is
+  whether the actor wrote within the longest `ttl` among its open items (30
+  minutes if it has none), and is absent, with `last_seen`, for the adapter
+  and the clock. The counts are of the open items it holds, by state.
+- Item ids, fact names and agent ids are stable across snapshots. Two
+  snapshots of one log at one instant are byte-identical, whoever reads them:
+  nothing in the document depends on the reader's configuration.

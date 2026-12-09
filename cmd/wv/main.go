@@ -73,6 +73,7 @@ func init() {
 		"who":      {"who can make a fact true, and who is waiting on it", cmdWho},
 		"orphans":  {"waited-on facts that nobody can make true", cmdOrphans},
 		"observe":  {"check GitHub now for the facts items are waiting on", cmdObserve},
+		"board":    {"write the board: a snapshot as JSON, or as one static page", cmdBoard},
 		"ls":       {"list items with their derived state", cmdLs},
 		"show":     {"print one item: its waits, asks and the facts it makes", cmdShow},
 		"env":      {"print the store, actor, handle and namespace in use, and why", cmdEnv},
