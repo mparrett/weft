@@ -70,7 +70,8 @@ own and appear in no weft log.
   their own repo and workstream; anything else waits for the operator to route
   it. Why: cross-repo pulling is how one agent ends up on six unrelated things;
   routing everything by hand puts the operator back in the routing seat.
-- **D13 Board.** `wv board` writes one static HTML page, the *roadway*: items
+- **D13 Board.** `wv board --roadway` writes one static HTML page, the
+  *roadway* (plain `wv board` writes the same snapshot as tables): items
   are cars driving left to right; each unmet fact is a column; cars that wait
   on the same set of facts share a lane, with a barrier in each column of that
   set; then a ready lot, then each agent's bay (doing), then done. An assertion
@@ -103,7 +104,7 @@ expected failure in use; `wv orphans` is the guard.
 | D5 `wv waiting`: a user's unmet facts, ranked | built |
 | D10 `mine`, `who`, `orphans`; producers derived | built |
 | D11 GitHub adapter: `merged`, `closed`, `approved`, `ci-green` | built |
-| D13 board: the snapshot (`wv board --json`, §5) and a placeholder page. The roadway page itself is drawn elsewhere, against the snapshot | built |
+| D13 board: the snapshot (`wv board --json`, §5), a plain page of tables, and the roadway page (`--roadway`) | built |
 
 ## 3. Storage and events
 
@@ -255,7 +256,7 @@ wv waiting [--on handle]
 wv who <fact>
 wv orphans
 wv observe
-wv board [--json] [-o file] [--since duration]
+wv board [--json | --roadway] [-o file] [--since duration]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -298,7 +299,8 @@ wv help agent
   the guard against a waiter and a maker spelling one fact two ways.
 - `board` writes the page to `$XDG_CACHE_HOME/weave/board.html` (`~/.cache`
   if unset) and prints the path; `-o` names another file, `-o -` prints the
-  page. `--json` prints the snapshot instead (§5). The page is one file that
+  page. `--json` prints the snapshot instead (§5). `--roadway` writes the
+  roadway page, to `roadway.html` beside it by default. The page is one file that
   loads nothing and can send nothing.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.
@@ -328,9 +330,12 @@ changing the exit code. Unset by default. The caller's workstream is `--workstre
 `wv board --json` prints one document: everything the roadway (D13) draws, at
 one instant. `wv board` writes one HTML file with the same document inside it,
 by replacing the single marker `/*BOARD_DATA*/null` in the embedded template
-(`cmd/wv/board.html`). The template shipped here is a placeholder that prints
-the snapshot as tables; a page that draws the roadway reads the same document
-and needs nothing else.
+(`cmd/wv/board.html`, or `cmd/wv/roadway.html` under `--roadway`). The plain
+page prints the snapshot as tables. The roadway draws it as D13 describes, and
+keeps the last snapshot it drew in the browser's `localStorage`: when the page
+is written again and reloaded, it animates from that snapshot to the new one,
+and replays settled facts newer than the old snapshot's `at`. Neither page
+reads anything but the embedded document.
 
 `version` is `1`. A field removed, renamed or changed in meaning bumps it; a
 field added does not.

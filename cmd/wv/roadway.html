@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>weave roadway</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg:#f6f1e7; --panel:#fffaf1; --lane:#eee7d9; --road:#e4dccb; --mark:#d3c9b5; --ink:#2b2721; --muted:#7a7266; --faint:#a9a092;
+    --user:#d9792f; --ok:#3f9a68; --bad:#cf4d4d; --adapter:#5f7d99;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121110; --panel:#1c1b18; --lane:#191816; --road:#22201d; --mark:#34312c; --ink:#ece7de; --muted:#8f897e; --faint:#5f5a51;
+            --user:#ee8a3a; --ok:#4fbf80; --bad:#e0605a; --adapter:#7f9bb8; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 system-ui, -apple-system, sans-serif; }
+  header { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 18px; padding:16px 22px 8px; }
+  h1 { font-size:17px; margin:0; font-weight:650; }
+  .meta { color:var(--muted); }
+  .sum b { font-weight:650; }
+  .sum .you { color:var(--user); }
+  .sum .bad { color:var(--bad); }
+  button { background:transparent; color:inherit; border:1px solid var(--mark); border-radius:999px; padding:3px 12px; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:default; }
+  #wrap { position:relative; margin:0 22px 22px; overflow:hidden; border-radius:18px; background:var(--panel); }
+  #stage { position:absolute; left:0; top:0; transform-origin:0 0; }
+  .colh { position:absolute; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); }
+  .band { position:absolute; height:34px; border-radius:17px; background:var(--lane); }
+  .road { position:absolute; background:var(--road); border-radius:12px; }
+  /* Items: soft capsules with a stronger nose, pointing the way they travel. */
+  .car { position:absolute; left:0; top:0; width:124px; height:30px; border-radius:11px 17px 17px 11px; z-index:3; will-change:transform;
+         background:color-mix(in srgb, var(--c, #888) 20%, var(--panel)); color:var(--ink); padding:3px 22px 3px 9px; overflow:hidden; }
+  .car::after { content:""; position:absolute; right:0; top:0; bottom:0; width:16px; border-radius:0 17px 17px 0;
+                background:color-mix(in srgb, var(--c, #888) 55%, var(--panel)); }
+  .car .t { font-size:11px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:13px; }
+  .car .s { font-size:9.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:11px; }
+  .car .pips { position:absolute; right:20px; top:4px; display:flex; gap:2px; }
+  .car .pips i { width:5px; height:5px; border-radius:50%; background:var(--faint); }
+  .car .pips i.on { background:var(--ok); }
+  .more { position:absolute; left:0; top:0; z-index:3; font-size:10px; color:var(--muted); background:var(--lane); border-radius:9px; padding:0 6px; }
+  /* Facts: a beacon at the head of a column, a thin rule down it, a bar across each lane that waits on it. */
+  .head { position:absolute; left:0; top:0; width:0; height:0; z-index:1; transition: opacity .5s; }
+  .head .dot { position:absolute; left:-6px; top:-6px; width:12px; height:12px; border-radius:4px; transform:rotate(45deg); background:var(--fc); transition:background .4s; }
+  .head .rule { position:absolute; left:-.5px; top:10px; width:1px; background:color-mix(in srgb, var(--fc) 35%, transparent); }
+  .head .lbl { position:absolute; left:6px; bottom:10px; white-space:nowrap; transform-origin:0 100%; transform:rotate(-36deg);
+               font:10.5px ui-monospace, Menlo, monospace; color:var(--fc); }
+  .head .k { font:9.5px system-ui, sans-serif; color:var(--muted); margin-left:6px; }
+  .head.orphan .lbl { text-decoration: underline dotted; }
+  .bar { position:absolute; left:0; top:0; width:7px; height:38px; border-radius:4px; z-index:2; background:var(--fc);
+         transition: opacity .5s; }
+  .bar::before { content:""; position:absolute; inset:0; border-radius:4px; background:inherit; transform-origin:50% 100%; transition: transform .5s ease-in-out; }
+  .bar.open { background:transparent; }
+  .bar.open::before { background:var(--fc); transform: rotate(-90deg); opacity:.45; }
+  /* Agents and people: plain rounded blocks; a quiet one fades. */
+  .depot { position:absolute; left:0; top:0; width:118px; height:36px; border-radius:12px; z-index:2; padding:4px 10px;
+           background:color-mix(in srgb, var(--c) 18%, var(--panel)); box-shadow: inset 4px 0 0 var(--c); transition: opacity .5s; }
+  .depot .n { font-size:11.5px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .depot .s { font-size:9.5px; color:var(--muted); }
+  .depot.quiet { opacity:.5; }
+  .token { position:absolute; left:0; top:0; z-index:5; padding:1px 8px; border-radius:9px; background:var(--ok); color:var(--panel);
+           font:600 10px ui-monospace, Menlo, monospace; white-space:nowrap; }
+  .token.relayed { background:var(--user); }
+  .note { position:absolute; font-size:10px; color:var(--faint); white-space:nowrap; }
+  #empty { padding:40px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>weave roadway</h1>
+  <span class="meta" id="meta"></span>
+  <span class="sum" id="sum"></span>
+  <button id="replay" hidden>replay the change</button>
+</header>
+<div id="wrap"><div id="stage"></div></div>
+<noscript>This page needs JavaScript to draw the snapshot embedded in it.</noscript>
+<script>
+// The roadway (docs/WEAVE.md D13), drawn from the snapshot `wv board --json`
+// documents (§5). Items travel left to right: waiting in lanes behind the
+// facts they wait on, then ready, then doing beside their agent. Each unmet
+// fact is a column; a lane is one exact set of unmet waits, with a bar in
+// each of its columns.
+//
+// Everything from the snapshot goes in through textContent: titles, asks and
+// fact names are other people's text, never markup.
+//
+// The page loads nothing and sends nothing. To show change it keeps the last
+// snapshot it drew in this browser's localStorage; when the page is written
+// again and reloaded, it animates from that snapshot to the new one.
+const DATA = /*BOARD_DATA*/null;
+
+// ---------- helpers ----------
+const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = String(text); return n; };
+const short = id => String(id || "").replace(/^claude:/, "").replace(/^user:/, "");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const HUES = ["#e0736a", "#5b9be0", "#55b585", "#e0b84a", "#b088e0", "#4fb5b5"];
+const factColor = c => c.dead || c.orphan ? "var(--bad)" : c.fact.startsWith("user:") ? "var(--user)"
+  : (c.producers || []).some(p => p.kind === "adapter") ? "var(--adapter)" : "var(--muted)";
+
+// ---------- geometry ----------
+const CW = 124, CH = 30, ROW = 46, TOP = 168, QUEUE = 3;
+function geom(nCols, nRows, nDepots) {
+  const G = {};
+  G.WEST = 22;
+  G.GATE = G.WEST + 24 + QUEUE * (CW + 10) + 10;
+  G.col = i => G.GATE + 24 + i * 46;
+  G.READY = Math.max(G.col(Math.max(nCols, 1) - 1) + 80, G.GATE + 150) + CW / 2;
+  G.READY2 = G.READY + CW + 10;
+  G.MID = G.READY2 + CW / 2 + 28;
+  G.BAY = G.MID + 28 + CW / 2;
+  G.BAY2 = G.BAY + CW + 10;
+  G.DEPOT = G.BAY2 + CW / 2 + 24;
+  G.EAST = G.DEPOT + 118 + 26;
+  G.W = G.EAST + 24;
+  G.rows = Math.max(nRows, nDepots, 3);
+  G.row = r => TOP + r * ROW;
+  G.ROAD = G.row(G.rows) + 18;
+  G.H = G.ROAD + 40;
+  G.EXIT = 46;
+  G.qx = i => G.GATE - 16 - CW / 2 - Math.min(i, QUEUE - 1) * (CW + 10);
+  return G;
+}
+
+// A depot keeps the row it was first given within a drawing, so an agent
+// never jumps between the two snapshots; people sit below the agents.
+const depotRow = {};
+function placeDepots(snaps) {
+  for (const k of Object.keys(depotRow)) delete depotRow[k];
+  const agents = [], people = [];
+  for (const s of snaps) for (const a of s.agents || []) {
+    if (a.kind === "agent" && !agents.includes(a.id)) agents.push(a.id);
+    if (a.kind === "user" && !people.includes(a.id)) people.push(a.id);
+  }
+  agents.forEach((id, i) => depotRow[id] = i);
+  people.forEach((id, i) => depotRow[id] = agents.length + (agents.length ? 1 : 0) + i);
+  return agents.length + (people.length ? people.length + 1 : 0);
+}
+const hueOf = id => id && id.startsWith("user:") ? "var(--user)" : depotRow[id] != null ? HUES[depotRow[id] % HUES.length] : "var(--faint)";
+
+function layout(snap, G) {
+  const L = { cars: {}, heads: {}, bars: {}, items: {}, more: [] };
+  snap.columns.forEach((c, i) => L.heads[c.fact] = { x: G.col(i), c });
+  snap.lanes.forEach((lane, r) => {
+    const y = G.row(r);
+    for (const f of lane.waits) if (L.heads[f]) L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f };
+    lane.items.forEach((it, i) => {
+      // Past the third car a lane piles up; the pile is counted, not spread out.
+      const pile = Math.max(0, i - (QUEUE - 1));
+      L.cars[it.id] = { x: G.qx(i) - pile * 4, y: y - pile * 3, zone: "queue" }; L.items[it.id] = it;
+    });
+    if (lane.items.length > QUEUE) L.more.push({ x: G.WEST + 4, y: y - 26, n: lane.items.length - QUEUE + 1 });
+  });
+  snap.ready.forEach((it, k) => { L.cars[it.id] = { x: k % 2 ? G.READY2 : G.READY, y: G.row(Math.floor(k / 2)), zone: "ready" }; L.items[it.id] = it; });
+  for (const d of snap.doing) d.items.forEach((it, i) => {
+    const pile = Math.max(0, i - 1), r = depotRow[d.agent] ?? 0;
+    L.cars[it.id] = { x: (i ? G.BAY2 : G.BAY) + pile * 6, y: G.row(r) - pile * 4, zone: "bay" }; L.items[it.id] = it;
+  });
+  for (const it of snap.done) L.items[it.id] ??= it;
+  return L;
+}
+const rowsOf = s => Math.max(s.lanes.length, Math.ceil(s.ready.length / 2));
+
+// ---------- drawing ----------
+const stage = document.getElementById("stage"), wrap = document.getElementById("wrap");
+const el = {}, pos = {};
+const put = (e, x, y, w, h) => e.style.transform = `translate(${x - w / 2}px, ${y - h / 2}px)`;
+
+function drawGround(G) {
+  stage.replaceChildren();
+  for (const k of Object.keys(el)) delete el[k];
+  for (const k of Object.keys(pos)) delete pos[k];
+  stage.style.width = G.W + "px"; stage.style.height = G.H + "px";
+  const road = (x, y, w, h) => { const r = make("div", "road"); Object.assign(r.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" }); stage.appendChild(r); };
+  // The return loop: out past the depots, back along the bottom, up the west side.
+  road(G.EAST - 9, G.EXIT - 9, 18, G.ROAD - G.EXIT + 18);
+  road(G.WEST - 9, G.ROAD - 9, G.EAST - G.WEST + 18, 18);
+  road(G.WEST - 9, TOP - 20, 18, G.ROAD - TOP + 29);
+  road(G.MID - 9, G.EXIT - 9, G.W - G.MID + 9, 18);
+  for (let r = 0; r < G.rows; r++) { const b = make("div", "band"); Object.assign(b.style, { left: G.WEST + "px", top: G.row(r) - 17 + "px", width: G.MID - G.WEST + "px" }); stage.appendChild(b); }
+  // Zone names sit just above the lanes; the slanted fact names own the space higher up.
+  const label = (x, t) => { const d = make("div", "colh", t); d.style.left = x + "px"; d.style.top = TOP - 44 + "px"; stage.appendChild(d); };
+  label(G.WEST + 6, "waiting"); label(G.READY - CW / 2, "ready"); label(G.BAY - CW / 2, "doing");
+  const note = (x, y, t) => { const d = make("div", "note", t); d.style.left = x + "px"; d.style.top = y + "px"; stage.appendChild(d); };
+  note(G.WEST + 14, G.ROAD - 30, "new items and settled facts come back this way");
+  note(G.W - 60, G.EXIT - 28, "done →");
+  fit(G);
+}
+function fit(G) {
+  const s = Math.min(1, (wrap.clientWidth || G.W) / G.W);
+  stage.style.transform = `scale(${s})`;
+  wrap.style.height = G.H * s + "px";
+}
+
+function carEl(it) {
+  let e = el["car\u0000" + it.id];
+  if (!e) { e = el["car\u0000" + it.id] = make("div", "car"); e.style.opacity = 0; stage.appendChild(e); }
+  const holder = it.lease && it.lease.holder;
+  e.style.setProperty("--c", hueOf(holder || it.owner));
+  const who = holder ? short(holder) : it.owner ? "last: " + short(it.owner) : "unassigned";
+  e.replaceChildren(make("div", "t", it.title), make("div", "s", `${String(it.id).slice(0, 7)} · ${who}`));
+  if (it.state === "waiting" && (it.waits || []).length > 1) {
+    const pips = make("div", "pips");
+    for (const w of it.waits) pips.appendChild(make("i", w.met ? "on" : ""));
+    e.appendChild(pips);
+  }
+  e.title = [it.title, ...(it.waits || []).filter(w => !w.met && w.ask).map(w => "ask: " + w.ask)].join("\n");
+  return e;
+}
+function headEl(c, G, settled) {
+  let e = el["head\u0000" + c.fact];
+  if (!e) {
+    e = el["head\u0000" + c.fact] = make("div", "head");
+    const lbl = make("div", "lbl");
+    lbl.append(make("span", "", c.fact), make("span", "k"));
+    e.append(make("div", "dot"), make("div", "rule"), lbl);
+    e.style.opacity = 0; stage.appendChild(e);
+  }
+  e.querySelector(".rule").style.height = G.ROAD - 60 - (TOP - 36) + "px";
+  e.style.setProperty("--fc", settled ? "var(--ok)" : factColor(c));
+  e.classList.toggle("orphan", !settled && (c.orphan || c.dead));
+  e.querySelector(".k").textContent = settled
+    ? `✓ ${short(settled.by)}${settled.for_user ? " for " + short(settled.for_user) : ""}`
+    : c.dead ? `dead: ${c.detail || ""}` : "";
+  e.title = c.fact + (c.orphan ? "\nnobody can make this true" : "") + "\n" + (c.producers || []).map(p => "can make it true: " + p.who + (p.item ? " (item " + String(p.item).slice(0, 7) + ")" : "")).join("\n");
+  return e;
+}
+function barEl(key, fact, color) {
+  let e = el["bar\u0000" + key];
+  if (!e) { e = el["bar\u0000" + key] = make("div", "bar"); e.style.opacity = 0; stage.appendChild(e); }
+  e.dataset.fact = fact; e.style.setProperty("--fc", color);
+  return e;
+}
+function depotEl(a, G) {
+  let e = el["depot\u0000" + a.id];
+  if (!e) { e = el["depot\u0000" + a.id] = make("div", "depot"); e.append(make("div", "n"), make("div", "s")); stage.appendChild(e); }
+  e.style.setProperty("--c", hueOf(a.id));
+  e.style.transform = `translate(${G.DEPOT}px, ${G.row(depotRow[a.id]) - 18}px)`;
+  e.querySelector(".n").textContent = short(a.id);
+  e.querySelector(".s").textContent = a.kind === "user" ? "person" : a.live ? "agent" : "agent · quiet";
+  e.classList.toggle("quiet", a.kind === "agent" && !a.live);
+  return e;
+}
+function paint(snap, G) {
+  const L = layout(snap, G);
+  for (const a of snap.agents) if (depotRow[a.id] != null) depotEl(a, G);
+  for (const h of Object.values(L.heads)) { const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`; e.style.opacity = ""; }
+  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c)); put(e, b.x, b.y, 7, 38); e.style.opacity = ""; }
+  for (const m of L.more) { const d = make("div", "more", `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
+  for (const [id, p] of Object.entries(L.cars)) { const e = carEl(L.items[id]); put(e, p.x, p.y, CW, CH); e.style.opacity = 1; pos[id] = p; }
+  summary(snap);
+  return L;
+}
+
+// ---------- motion ----------
+// Moves an element through waypoints at a steady speed, so a long route takes
+// longer than a short hop.
+function along(e, pts, w, h, fade) {
+  let total = 0; const len = [0];
+  for (let i = 1; i < pts.length; i++) { total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); len.push(total); }
+  const frames = pts.map((p, i) => ({ transform: `translate(${p.x - w / 2}px, ${p.y - h / 2}px)`, offset: len[i] / (total || 1) }));
+  if (fade) frames[frames.length - 1].opacity = 0;
+  const a = e.animate(frames, { duration: Math.max(450, total / 0.56), easing: "ease-in-out", fill: "forwards" });
+  return a.finished.then(() => { a.cancel(); const p = pts[pts.length - 1]; put(e, p.x, p.y, w, h); if (fade) e.style.opacity = 0; });
+}
+function route(G, from, to, it) {
+  if (!from) {
+    // A new item drives in from whoever registered it, round the loop.
+    const r = depotRow[it.by];
+    if (to.zone === "queue" && r != null) {
+      const y = G.row(r);
+      return { start: { x: G.DEPOT + 20, y }, pts: [{ x: G.EAST, y }, { x: G.EAST, y: G.ROAD }, { x: G.WEST, y: G.ROAD }, { x: G.WEST, y: to.y }, to] };
+    }
+    if (to.zone === "bay") return { start: { x: G.DEPOT + 20, y: to.y }, pts: [to] };
+    return { start: to, pts: [to] };
+  }
+  if (from.zone === "queue" && to.zone !== "queue") return { pts: [{ x: G.MID, y: from.y }, { x: G.MID, y: to.y }, to] };
+  if (from.zone === "ready" && to.zone === "bay") return { pts: [{ x: G.MID, y: from.y }, { x: G.MID, y: to.y }, to] };
+  if (from.zone === "bay" && to.zone === "ready") return { pts: [{ x: from.x, y: G.EXIT }, { x: to.x, y: G.EXIT }, to] };
+  if (from.zone === "bay" && to.zone === "queue") return { pts: [{ x: G.EAST, y: from.y }, { x: G.EAST, y: G.ROAD }, { x: G.WEST, y: G.ROAD }, { x: G.WEST, y: to.y }, to] };
+  return { pts: [to] };
+}
+// A settled fact travels from whoever settled it, round the loop, up its
+// column, and lifts every bar in it.
+async function token(s, L, G) {
+  const h = L.heads[s.fact]; if (!h) return;
+  const e = make("div", "token" + (s.for_user ? " relayed" : ""), s.for_user ? `${s.fact} ↪ for ${short(s.for_user)}` : s.fact);
+  stage.appendChild(e);
+  const w = e.offsetWidth, ht = e.offsetHeight, r = depotRow[s.by];
+  const pts = r != null
+    ? [{ x: G.DEPOT + 118, y: G.row(r) }, { x: G.EAST, y: G.row(r) }, { x: G.EAST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }]
+    : [{ x: G.WEST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }];
+  put(e, pts[0].x, pts[0].y, w, ht);
+  await along(e, pts, w, ht);
+  e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: "forwards" }).finished.then(() => e.remove());
+  headEl(h.c, G, s);
+  const bars = Object.entries(L.bars).filter(([, b]) => b.fact === s.fact).sort((a, b) => a[1].y - b[1].y);
+  for (const [k] of bars) { el["bar\u0000" + k]?.classList.add("open"); await sleep(130); }
+}
+async function transition(prev, next) {
+  const G = geom(Math.max(prev.columns.length, next.columns.length), Math.max(rowsOf(prev), rowsOf(next)), placeDepots([prev, next]));
+  drawGround(G);
+  const P = paint(prev, G), N = layout(next, G);
+  await sleep(500);
+  for (const a of next.agents) if (depotRow[a.id] != null) depotEl(a, G);
+  // 1. Facts settled since the last snapshot drive in and lift their columns.
+  for (const s of next.settled.filter(s => s.at > prev.at).sort((a, b) => (a.at < b.at ? -1 : 1))) await token(s, P, G);
+  // 2. New columns and bars appear, so arriving cars have something to queue behind.
+  for (const [f, h] of Object.entries(N.heads)) {
+    const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`;
+    if (!P.heads[f]) requestAnimationFrame(() => e.style.opacity = "");
+  }
+  for (const [k, b] of Object.entries(N.bars)) {
+    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c)); e.classList.remove("open"); put(e, b.x, b.y, 7, 38);
+    requestAnimationFrame(() => e.style.opacity = "");
+  }
+  // 3. Items drive to where the new snapshot puts them; finished ones leave along the top.
+  const moves = [], doneIds = new Set(next.done.map(i => i.id));
+  for (const id of new Set([...Object.keys(P.cars), ...Object.keys(N.cars)])) {
+    const from = pos[id], to = N.cars[id], it = N.items[id] || P.items[id];
+    const e = carEl(it);
+    if (!to) {
+      if (doneIds.has(id)) moves.push(along(e, [from, { x: from.x, y: G.EXIT }, { x: G.W + 60, y: G.EXIT }], CW, CH, true));
+      else { e.style.transition = "opacity .5s"; e.style.opacity = 0; }
+      continue;
+    }
+    if (from && Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1) continue;
+    const r = route(G, from, to, it), start = r.start || from;
+    put(e, start.x, start.y, CW, CH); e.style.opacity = 1;
+    moves.push(along(e, [start, ...r.pts], CW, CH));
+  }
+  // 4. Columns and bars nothing waits on any more fade once the cars are clear.
+  await sleep(650);
+  for (const f of Object.keys(P.heads)) if (!N.heads[f]) { const e = el["head\u0000" + f]; if (e) e.style.opacity = 0; }
+  for (const k of Object.keys(P.bars)) if (!N.bars[k]) { const e = el["bar\u0000" + k]; if (e) e.style.opacity = 0; }
+  await Promise.all(moves);
+  // Settle into the plain drawing of the new snapshot, at its own size.
+  show(next);
+}
+
+// ---------- header ----------
+function summary(s) {
+  document.getElementById("meta").textContent = "snapshot " + s.at.replace("T", " ").replace(/\.\d+Z$/, " UTC");
+  const sum = document.getElementById("sum"); sum.replaceChildren();
+  const add = (n, text, cls) => { if (!n) return; sum.append(make("b", cls, n), " " + text + "  "); };
+  const people = s.agents.filter(a => a.kind === "user").map(a => a.id + ":");
+  add(s.columns.filter(c => people.some(p => c.fact.startsWith(p))).length, "facts waiting on people", "you");
+  add(s.lanes.reduce((n, l) => n + l.items.length, 0), "waiting");
+  add(s.ready.length, "ready");
+  add(s.doing.reduce((n, d) => n + d.items.length, 0), "doing");
+  add(s.columns.filter(c => c.orphan || c.dead).length, "nobody can make true", "bad");
+}
+
+function show(snap) {
+  const G = geom(snap.columns.length, rowsOf(snap), placeDepots([snap]));
+  drawGround(G);
+  paint(snap, G);
+  window.onresize = () => fit(G);
+}
+
+// ---------- start ----------
+const KEY = "weave-roadway:last";
+if (!DATA) {
+  const msg = make("div", "", "No snapshot is embedded in this page. Write one with: wv board --roadway");
+  msg.id = "empty"; wrap.replaceChildren(msg);
+} else {
+  let prev = null;
+  try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { prev = null; }
+  const older = prev && prev.version === DATA.version && prev.at < DATA.at ? prev : null;
+  if (older) {
+    const btn = document.getElementById("replay");
+    btn.hidden = false;
+    let busy = false;
+    const run = async () => { if (busy) return; busy = true; btn.disabled = true; await transition(older, DATA); busy = false; btn.disabled = false; };
+    btn.onclick = run;
+    run();
+  } else show(DATA);
+  try { localStorage.setItem(KEY, JSON.stringify(DATA)); } catch (_) { /* private browsing or full: the page still draws */ }
+}
+</script>
+</body>
+</html>
