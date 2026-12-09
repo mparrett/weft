@@ -76,7 +76,7 @@
   <h1>weave lanes</h1>
   <span class="meta" id="meta"></span>
   <span class="sum" id="sum"></span>
-  <button id="replay" hidden>replay the change</button>
+  <button id="replay" hidden>replay last change</button>
   <span class="meta" id="live"></span>
 </header>
 <div id="wrap"><div id="stage"></div></div>
@@ -210,7 +210,11 @@ function carEl(it) {
   if (!e) { e = el["car\u0000" + it.id] = make("div", "car"); e.style.opacity = 0; stage.appendChild(e); }
   const holder = it.lease && it.lease.holder;
   e.style.setProperty("--c", hueOf(holder || it.owner));
-  const who = holder ? short(holder) : it.owner ? "last: " + short(it.owner) : "unassigned";
+  // A ready item says how its last lease ended: that is the news when it
+  // has just come back from doing. A waiting item's lane already says why.
+  const end = !holder && it.state === "ready" && it.lease_ended;
+  const ended = end && (end.how === "expired" ? "ran out" : end.how === "released" ? (end.by && end.by !== end.holder ? "freed by " + short(end.by) : "put down") : "");
+  const who = holder ? short(holder) : ended ? `${ended} · ${short(end.holder)}` : it.owner ? "last: " + short(it.owner) : "unassigned";
   e.replaceChildren(make("div", "t", it.title), make("div", "s", `${String(it.id).slice(0, 7)} · ${who}`));
   if (it.state === "waiting" && (it.waits || []).length > 1) {
     const pips = make("div", "pips");
@@ -473,9 +477,17 @@ if (!DATA) {
   const enqueue = job => (queue = queue.then(async () => { btn.disabled = true; try { await job(); } finally { btn.disabled = false; } })
     .catch(err => console.error("weave lanes:", err)));
   btn.onclick = () => last && enqueue(() => transition(last.from, last.to));
+  // A renewal or an agent's "last seen" changes the snapshot with nothing
+  // moving; replay remembers only a change where something did.
+  const moved = (a, b) => {
+    const key = s => JSON.stringify([s.columns.map(c => c.fact), s.lanes.map(l => [l.key, l.items.map(i => i.id)]), s.ready.map(i => i.id),
+      s.doing.map(d => [d.agent, d.items.map(i => i.id)]), s.settled.map(x => x.fact + x.at)]);
+    return key(a) !== key(b);
+  };
   const advance = next => enqueue(async () => {
     if (next.version !== shown.version) { location.reload(); return; }
-    last = { from: shown, to: next }; btn.hidden = false;
+    // Replay always ends on the newest snapshot, even when this one moved nothing.
+    if (moved(shown, next)) { last = { from: shown, to: next }; btn.hidden = false; } else if (last) last.to = next;
     const from = shown; shown = next;
     // If the animation fails, draw the new snapshot plainly rather than stay on the old one.
     try { await transition(from, next); } catch (err) { console.error("weave lanes:", err); show(next); }
@@ -487,7 +499,7 @@ if (!DATA) {
   try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { prev = null; }
   const older = prev && prev.version === DATA.version && prev.at < DATA.at ? prev : null;
   if (older) {
-    last = { from: older, to: DATA }; btn.hidden = false;
+    if (moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; }
     enqueue(() => transition(older, DATA));
   } else show(DATA);
   // Opening an older copy must not replace the newer snapshot already stored.

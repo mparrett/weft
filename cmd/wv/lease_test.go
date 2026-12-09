@@ -407,3 +407,84 @@ func TestLeaseReportsItsTakenLength(t *testing.T) {
 		t.Errorf("lease after a renewal: %+v, want ttl_seconds 300 and a later expiry", l)
 	}
 }
+
+// An open item with no live lease says how its last one ended: run out,
+// released (by the holder or by a person routing it), or ended by a wait.
+func TestLeaseEnded(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+
+	lapsed := r.id("Update docs")
+	r.ok("take", lapsed, "--ttl", "5m")
+	released := r.id("Rotate keys")
+	r.ok("take", released)
+	r.ok("release", released)
+	routed := r.id("Draft plan")
+	r.ok("take", routed)
+	blocked := r.id("Merge #12")
+	r.ok("take", blocked)
+	r.ok("wait", blocked, "ci:acme/api#12:green")
+	never := r.id("Untouched")
+
+	r.as("user:alex")
+	r.ok("release", routed)
+	r.as("claude:s1")
+	// Past any renewal: every command claude:s1 ran above renewed its leases.
+	r.at(2 * time.Hour)
+
+	for id, want := range map[string]string{lapsed: "expired", released: "released", routed: "released", blocked: "waiting"} {
+		end := r.item(id).LeaseEnded
+		if end == nil || end.How != want || end.Holder != "claude:s1" {
+			t.Errorf("%s: lease_ended %+v, want %s by claude:s1's lease", r.item(id).Title, end, want)
+		}
+	}
+	if by := r.item(routed).LeaseEnded.By; by != "user:alex" {
+		t.Errorf("routed: by %q, want the person who released it", by)
+	}
+	if end := r.item(lapsed).LeaseEnded; end == nil || end.At >= "2026-03-01T14:00:00Z" {
+		t.Errorf("expired %+v, want the lease's own expiry, not the reading time", end)
+	}
+	if end := r.item(never).LeaseEnded; end != nil {
+		t.Errorf("never held: %+v", end)
+	}
+
+	// Taking it again clears the story; the live lease is the news now.
+	r.ok("take", lapsed)
+	if it := r.item(lapsed); it.LeaseEnded != nil || it.Lease == nil {
+		t.Errorf("after a new take: ended %+v, lease %+v", it.LeaseEnded, it.Lease)
+	}
+}
+
+// A woken lease has no event of its own, so its running out is worked out
+// the same way as a taken one's.
+func TestLeaseEndedWoken(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("Ship it", "--wait", "user:alex:go")
+	r.as("user:alex")
+	r.ok("assert", "user:alex:go")
+	if l := r.item(id).Lease; l == nil || !l.Woken {
+		t.Fatalf("want a woken lease to claude:s1, got %+v", l)
+	}
+	r.at(2 * time.Hour)
+	end := r.item(id).LeaseEnded
+	if end == nil || end.How != "expired" || end.Holder != "claude:s1" {
+		t.Errorf("woken lease ran out: %+v", end)
+	}
+}
+
+// A lease that ran out keeps saying so after a later event clears the item's
+// lease record, here a wait added by someone else.
+func TestLeaseEndedSurvivesALaterWait(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("Update docs")
+	r.ok("take", id, "--ttl", "5m")
+	r.at(2 * time.Hour)
+	r.as("user:alex")
+	r.ok("wait", id, "user:alex:review")
+	end := r.item(id).LeaseEnded
+	if end == nil || end.How != "expired" || end.Holder != "claude:s1" || end.At >= "2026-03-01T14:00:00Z" {
+		t.Errorf("after a wait on a lapsed lease: %+v, want it still expired at the lease's own time", end)
+	}
+}
