@@ -71,6 +71,14 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return OpenAt(dir)
+}
+
+// OpenAt is Open for a directory the caller resolved itself. It exists for
+// tools that share this log format and write protocol but keep their own data
+// (docs/WEAVE.md): they must never resolve through WEFT_HOME, or their events
+// would land in weft's log.
+func OpenAt(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating store directory: %w", err)
 	}

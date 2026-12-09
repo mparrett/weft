@@ -1,0 +1,390 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/mparrett/weft/internal/event"
+	"github.com/mparrett/weft/internal/weave"
+)
+
+// parseWaits reads --wait values of the form <fact> or <fact>=<ask>. The ask
+// is the question put to whoever can make the fact true.
+func parseWaits(raw []string) ([]weave.Wait, error) {
+	var out []weave.Wait
+	seen := map[string]bool{}
+	for _, r := range raw {
+		fact, ask, _ := strings.Cut(r, "=")
+		fact = strings.TrimSpace(fact)
+		if err := weave.ValidateFact(fact); err != nil {
+			return nil, err
+		}
+		if seen[fact] {
+			continue
+		}
+		seen[fact] = true
+		out = append(out, weave.Wait{Fact: fact, Ask: strings.TrimSpace(ask)})
+	}
+	return out, nil
+}
+
+// checkMakes refuses facts an item cannot make. A `user:` fact belongs to its
+// user, and letting an item make one would turn `wv done` into a way to assert
+// it with no marker; a `time:` fact is true by the clock.
+func checkMakes(makes []string) error {
+	for _, m := range makes {
+		if err := weave.ValidateFact(m); err != nil {
+			return err
+		}
+		switch weave.ParseFact(m).Kind {
+		case weave.KindUser:
+			return fmt.Errorf("an item cannot make %q: a user: fact is asserted by its user (wv assert)", m)
+		case weave.KindTime:
+			return fmt.Errorf("an item cannot make %q: a time: fact is true by the clock", m)
+		}
+	}
+	return nil
+}
+
+func cmdRegister(e *env, args []string) int {
+	fs := flag.NewFlagSet("register", flag.ContinueOnError)
+	var waitFlags, makes multi
+	fs.Var(&waitFlags, "wait", "a fact this item waits on, as `fact[=ask]`; repeatable")
+	fs.Var(&makes, "make", "a `fact` this item makes true when it is done; repeatable")
+	forWho := fs.String("for", "", "register the item for another `agent` (default: you)")
+	triage := fs.Bool("triage", false, "wait on the operator's triage of this item")
+	nsFlag := fs.String("ns", "", "the `repo` this item belongs to (default: resolved from the directory)")
+	workstream := fs.String("workstream", "", "the `workstream` this item belongs to (default: $WEAVE_WORKSTREAM)")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if code, ok := parseFlags(e, fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(e.stderr, `usage: wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent] [--triage]`)
+		return exitUsage
+	}
+	title := strings.TrimSpace(fs.Arg(0))
+	waits, err := parseWaits(waitFlags)
+	if err != nil {
+		return fail(e, exitRejected, *asJSON, err)
+	}
+	if err := checkMakes(makes); err != nil {
+		return fail(e, exitRejected, *asJSON, err)
+	}
+
+	s, dir, err := openStore()
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	by, _ := resolveActor(dir)
+	owner := strings.TrimSpace(*forWho)
+	if owner == "" {
+		owner = by
+	}
+	space := strings.TrimSpace(*nsFlag)
+	if space == "" {
+		space, _ = resolveNS(dir)
+	}
+	ws := strings.TrimSpace(*workstream)
+	if ws == "" {
+		ws = strings.TrimSpace(os.Getenv("WEAVE_WORKSTREAM"))
+	}
+
+	at := e.now()
+	add := weave.ItemAdd(space, title, owner, ws, waits, []string(makes), by, at)
+	events := []event.Event{add}
+	if *triage {
+		// The triage fact carries the item's id, and the id is the hash of the
+		// item.add, so the wait cannot ride inside that event. The two go in as
+		// one batch instead: a torn write that kept only the item.add would
+		// leave an untriaged item sitting in ready, where an agent may take it.
+		events, err = triageBatch(add, dir, by, at)
+	} else {
+		err = add.Seal()
+	}
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	if err := s.Append(events...); err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+
+	// Committed. From here nothing may change the exit code (BUILD.md §5): a
+	// caller that reads a failure retries, and a retried register is a second
+	// item.
+	st := weave.New()
+	for _, ev := range events {
+		_ = st.Apply(ev)
+	}
+	it := st.Items[add.ID()]
+	width := 64
+	if all, err := foldState(s.Fold); err == nil {
+		width = idWidth(all)
+	}
+	printItem(e, st, it, width, *asJSON)
+	return exitOK
+}
+
+// triageBatch seals add inside a batch with the wait on
+// user:<handle>:triage-<id> (D1: there is no inbox state, an untriaged item
+// waits on its operator).
+func triageBatch(add event.Event, dir, by string, at time.Time) ([]event.Event, error) {
+	// The batch key is the hash of the untagged item.add: unique per item
+	// because the event carries its own timestamp, and reproducible, so the
+	// same session writes the same log.
+	key, err := add.Hash()
+	if err != nil {
+		return nil, err
+	}
+	tx := "triage-" + key[:16]
+	if err := event.InTx(add, tx, 0); err != nil {
+		return nil, err
+	}
+	handle, _ := resolveHandle(dir)
+	fact := fmt.Sprintf("user:%s:triage-%s", handle, add.ID()[:8])
+	wait := weave.ItemWait(add.ID(), weave.Wait{Fact: fact, Ask: "what is this?"}, by, at)
+	if err := event.InTx(wait, tx, 1); err != nil {
+		return nil, err
+	}
+	commit, err := event.TxCommit(tx, 2, by, at)
+	if err != nil {
+		return nil, err
+	}
+	return []event.Event{add, wait, commit}, nil
+}
+
+func cmdWait(e *env, args []string) int {
+	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
+	ask := fs.String("ask", "", "the `question` for whoever can make the fact true")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if code, ok := parseFlags(e, fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 2 {
+		fmt.Fprintln(e.stderr, `usage: wv wait <item> <fact> [--ask "<question>"]`)
+		return exitUsage
+	}
+	fact := strings.TrimSpace(fs.Arg(1))
+	if err := weave.ValidateFact(fact); err != nil {
+		return fail(e, exitRejected, *asJSON, err)
+	}
+	s, dir, err := openStore()
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	by, _ := resolveActor(dir)
+	now := e.now()
+
+	var st *weave.State
+	var it *weave.Item
+	already := false
+	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+		// Resolved inside the transaction, so the item cannot be marked done
+		// between the check and the append.
+		var err error
+		if st, err = foldState(fold); err != nil {
+			return nil, err
+		}
+		if it, err = st.Resolve(fs.Arg(0)); err != nil {
+			return nil, err
+		}
+		if it.Mark != "" {
+			return nil, reject("item %s is %s; a closed item cannot wait", it.ID[:8], it.Mark)
+		}
+		for _, w := range it.Waits {
+			if w.Fact == fact {
+				already = true
+				return nil, nil
+			}
+		}
+		ev := weave.ItemWait(it.ID, weave.Wait{Fact: fact, Ask: strings.TrimSpace(*ask)}, by, now)
+		if err := ev.Seal(); err != nil {
+			return nil, err
+		}
+		_ = st.Apply(ev)
+		return []event.Event{ev}, nil
+	})
+	if err != nil {
+		return fail(e, codeFor(err), *asJSON, err)
+	}
+	if already && !*asJSON {
+		fmt.Fprintf(e.stderr, "wv: already waiting on %s; nothing written\n", fact)
+	}
+	printItem(e, st, it, idWidth(st), *asJSON)
+	return exitOK
+}
+
+// cmdMark is done and cancel. Done asserts the facts the item makes (D4):
+// finishing the work is how an agent says the work's facts are true. Cancel
+// asserts nothing, and whatever waited on those facts shows up in `wv orphans`.
+func cmdMark(kind string) func(*env, []string) int {
+	name, mark := "done", weave.StateDone
+	if kind == weave.KindItemCancel {
+		name, mark = "cancel", weave.StateCancelled
+	}
+	return func(e *env, args []string) int {
+		fs := flag.NewFlagSet(name, flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "machine-readable output")
+		if code, ok := parseFlags(e, fs, args); !ok {
+			return code
+		}
+		if fs.NArg() != 1 {
+			fmt.Fprintf(e.stderr, "usage: wv %s <item>\n", name)
+			return exitUsage
+		}
+		s, dir, err := openStore()
+		if err != nil {
+			return fail(e, exitStore, *asJSON, err)
+		}
+		by, _ := resolveActor(dir)
+		now := e.now()
+
+		var st *weave.State
+		var it *weave.Item
+		var before map[string]string
+		var asserted []string
+		already := false
+		err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+			var err error
+			if st, err = foldState(fold); err != nil {
+				return nil, err
+			}
+			if it, err = st.Resolve(fs.Arg(0)); err != nil {
+				return nil, err
+			}
+			if it.Mark == mark {
+				already = true
+				return nil, nil
+			}
+			if it.Mark != "" {
+				return nil, reject("item %s is already %s", it.ID[:8], it.Mark)
+			}
+			before = states(st, now)
+			if kind == weave.KindItemDone {
+				for _, f := range it.Makes {
+					if st.Facts[f] == nil {
+						asserted = append(asserted, f)
+					}
+				}
+			}
+			ev := weave.ItemMark(kind, it.ID, by, now)
+			if err := ev.Seal(); err != nil {
+				return nil, err
+			}
+			_ = st.Apply(ev)
+			return []event.Event{ev}, nil
+		})
+		if err != nil {
+			return fail(e, codeFor(err), *asJSON, err)
+		}
+		if already && !*asJSON {
+			fmt.Fprintf(e.stderr, "wv: already %s; nothing written\n", mark)
+		}
+		width := idWidth(st)
+		if *asJSON {
+			printJSON(e, struct {
+				Item     itemJSON   `json:"item"`
+				Asserted []string   `json:"asserted"`
+				Woken    []itemJSON `json:"woken"`
+			}{toJSON(st, it, now), orEmpty(asserted), wokenJSON(st, before, now)})
+			return exitOK
+		}
+		fmt.Fprintln(e.stdout, itemLine(st, it, width, now))
+		printEffects(e, st, before, asserted, width, now)
+		return exitOK
+	}
+}
+
+func cmdAssert(e *env, args []string) int {
+	fs := flag.NewFlagSet("assert", flag.ContinueOnError)
+	forUser := fs.Bool("for-user", false, "assert a user: fact on that user's behalf; only when they told you to, in this conversation")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if code, ok := parseFlags(e, fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(e.stderr, "usage: wv assert <fact> [--for-user]")
+		return exitUsage
+	}
+	fact := strings.TrimSpace(fs.Arg(0))
+	if err := weave.ValidateFact(fact); err != nil {
+		return fail(e, exitRejected, *asJSON, err)
+	}
+	s, dir, err := openStore()
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	by, _ := resolveActor(dir)
+
+	name := weave.ParseFact(fact)
+	proxyFor := ""
+	switch {
+	case name.Kind == weave.KindTime:
+		return fail(e, exitRejected, *asJSON, reject("%s is true by the clock and cannot be asserted", fact))
+	case name.Kind != weave.KindUser:
+		if *forUser {
+			fmt.Fprintf(e.stderr, "wv assert: --for-user applies only to user:<handle>:<predicate> facts, and %s is not one\n", fact)
+			return exitUsage
+		}
+	case by == "user:"+name.Handle:
+		// The user asserting their own fact: no flag needed, no marker written,
+		// even if the flag was passed.
+	case !*forUser:
+		return fail(e, exitRejected, *asJSON, reject(
+			"%s is %s's to assert, and you are %s. If %s told you to assert it, in this conversation, pass --for-user; it is recorded as asserted on their behalf",
+			fact, name.Handle, by, name.Handle))
+	default:
+		proxyFor = name.Handle
+	}
+
+	now := e.now()
+	var st *weave.State
+	var before map[string]string
+	already := false
+	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+		var err error
+		if st, err = foldState(fold); err != nil {
+			return nil, err
+		}
+		if st.Facts[fact] != nil {
+			already = true
+			return nil, nil
+		}
+		before = states(st, now)
+		ev := weave.FactAssert(fact, proxyFor, by, now)
+		if err := ev.Seal(); err != nil {
+			return nil, err
+		}
+		_ = st.Apply(ev)
+		return []event.Event{ev}, nil
+	})
+	if err != nil {
+		return fail(e, codeFor(err), *asJSON, err)
+	}
+	f := st.Facts[fact]
+	if *asJSON {
+		printJSON(e, struct {
+			Fact     factJSON   `json:"fact"`
+			Asserted bool       `json:"asserted"`
+			Woken    []itemJSON `json:"woken"`
+		}{factToJSON(fact, f), !already, wokenJSON(st, before, now)})
+		return exitOK
+	}
+	width := idWidth(st)
+	if already {
+		fmt.Fprintf(e.stderr, "wv: already true; nothing written\n")
+		fmt.Fprintf(e.stdout, "%s  %s\n", fact, factProvenance(st, f, width))
+		return exitOK
+	}
+	fmt.Fprintf(e.stdout, "%s  %s\n", fact, factProvenance(st, f, width))
+	// `wv assert` is for facts no item makes (D4). An open maker is not an
+	// error, but the asserter should know someone's work was about to say this.
+	for _, m := range st.Makers(fact) {
+		fmt.Fprintf(e.stderr, "wv: note: item %s makes this fact; finishing it would have asserted it\n", short(m.ID, width))
+	}
+	printEffects(e, st, before, nil, width, now)
+	return exitOK
+}

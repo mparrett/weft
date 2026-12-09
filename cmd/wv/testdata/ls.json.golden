@@ -1,0 +1,39 @@
+[
+  {
+    "id": "ff0861d80a23299156ad58400aab8be437df243654f6f7d31e84965061fc98ca",
+    "title": "update the docs",
+    "ns": "acme/api",
+    "state": "waiting",
+    "owner": "claude:s1",
+    "by": "claude:s1",
+    "at": "2026-03-01T12:00:03Z",
+    "waits": [
+      {
+        "fact": "pr:acme/api#212:fixes-pushed",
+        "met": true
+      },
+      {
+        "fact": "time:2026-03-02T00:00:00Z",
+        "met": false
+      }
+    ],
+    "makes": []
+  },
+  {
+    "id": "8190e220438856d3c0e7085ea0566b64fb8101668c82d15c2869028b26251883",
+    "title": "untitled scrap",
+    "ns": "acme/api",
+    "state": "waiting",
+    "owner": "claude:s1",
+    "by": "claude:s1",
+    "at": "2026-03-01T12:00:05Z",
+    "waits": [
+      {
+        "fact": "user:alex:triage-8190e220",
+        "ask": "what is this?",
+        "met": false
+      }
+    ],
+    "makes": []
+  }
+]
