@@ -30,6 +30,8 @@ const (
 	exitAmbiguous = 4
 	exitRejected  = 5
 	exitStore     = 6
+	// exitExternal is gh failing, not wv: missing, logged out, or refused.
+	exitExternal = 7
 )
 
 // version is overridden at build time via -ldflags.
@@ -70,6 +72,7 @@ func init() {
 		"waiting":  {"what is waiting on you: your unmet facts, most-releasing first", cmdWaiting},
 		"who":      {"who can make a fact true, and who is waiting on it", cmdWho},
 		"orphans":  {"waited-on facts that nobody can make true", cmdOrphans},
+		"observe":  {"check GitHub now for the facts items are waiting on", cmdObserve},
 		"ls":       {"list items with their derived state", cmdLs},
 		"show":     {"print one item: its waits, asks and the facts it makes", cmdShow},
 		"env":      {"print the store, actor, handle and namespace in use, and why", cmdEnv},
@@ -111,6 +114,11 @@ func runAt(now func() time.Time, args []string, stdout, stderr io.Writer) int {
 	// is the command for finding out where you are before writing anything.
 	if args[0] != "env" {
 		e.touch()
+	}
+	// GitHub facts are checked lazily, ahead of any command that might read
+	// them (D11), at most once per freshness window. observe does its own.
+	if args[0] != "env" && args[0] != "observe" {
+		e.observe(false)
 	}
 	return cmd.run(e, args[1:])
 }
@@ -201,6 +209,7 @@ func openStore() (*store.Store, string, error) {
 // foldState reads the whole log into a State.
 func (e *env) foldState(fold func(func(event.Event) error) error) (*weave.State, error) {
 	st := weave.New()
+	st.Adapter = githubAdapter
 	return st, fold(st.Apply)
 }
 

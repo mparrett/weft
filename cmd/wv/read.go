@@ -67,6 +67,8 @@ func factProvenance(st *weave.State, f *weave.Fact, width int) string {
 		return "not yet"
 	case f.Item != "":
 		return fmt.Sprintf("made by item %s, done by %s at %s", short(f.Item, width), f.By, stamp(f.At))
+	case f.Adapter != "":
+		return fmt.Sprintf("observed by the %s adapter at %s", f.Adapter, stamp(f.At))
 	case f.ForUser != "":
 		return fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At))
 	}
@@ -96,6 +98,7 @@ type factJSON struct {
 	Source  string `json:"source,omitempty"`
 	ForUser string `json:"for_user,omitempty"`
 	Item    string `json:"item,omitempty"`
+	Adapter string `json:"adapter,omitempty"`
 }
 
 type itemJSON struct {
@@ -126,7 +129,7 @@ func factToJSON(name string, f *weave.Fact) factJSON {
 	if f == nil {
 		return factJSON{Fact: name}
 	}
-	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item}
+	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item, Adapter: f.Adapter}
 }
 
 func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
