@@ -1,0 +1,6 @@
+user:alex:approve-v2  not yet
+  can be made true by
+    user:alex, by asserting it
+  waiting on it
+    68b59a6  ship v2  [acme/api]  held by claude:s1  (+1 other waits)
+        ask: ok to ship?

@@ -5,8 +5,10 @@
 package weave
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,6 +64,12 @@ type Item struct {
 	MarkAt time.Time
 	MarkBy string
 
+	// TTL is the lease length the registrant was configured with, carried in
+	// the item.add. A woken lease (D6) has no event of its own, so this is
+	// where its length and its liveness window come from: from the log, and
+	// so the same for every reader. Zero means DefaultTTL.
+	TTL time.Duration
+
 	// lease is the last lease an event recorded, live or not; LeaseOf decides.
 	// leaseEventAt is when a take or release last touched the item, and a wake
 	// (D6) only counts if it came after.
@@ -88,10 +96,10 @@ type Fact struct {
 type State struct {
 	Items map[string]*Item
 	Facts map[string]*Fact
-	// TTL is the reader's lease length and liveness window; zero means
-	// DefaultTTL. It is the reader's because a woken lease (D6) is derived and
-	// has no event to carry an expiry of its own.
-	TTL time.Duration
+	// Adapter names the adapter that watches a fact, "" for none. Set by the
+	// caller; nil means no adapters, and then a world fact with no maker is an
+	// orphan.
+	Adapter func(FactName) string
 
 	order    []string
 	seen     map[string][]time.Time
@@ -118,6 +126,9 @@ func (s *State) Apply(e event.Event) error {
 			ID: e.ID(), NS: e.Str("ns"), Title: e.Str("title"),
 			Workstream: e.Str("workstream"),
 			By:         e.Str("by"), Source: e.Str("source"), At: at,
+		}
+		if secs, ok := e.Int("ttl"); ok && secs > 0 {
+			it.TTL = time.Duration(secs) * time.Second
 		}
 		s.Items[it.ID] = it
 		s.setOwner(it, e.Str("owner"))
@@ -353,6 +364,14 @@ func ItemAdd(ns, title, owner, workstream string, waits []Wait, makes []string, 
 		e["lease_expires"] = leaseExpires.Format(time.RFC3339Nano)
 	}
 	return e
+}
+
+// SetTTL records the registrant's lease length on an unsealed item.add, in
+// whole seconds.
+func SetTTL(e event.Event, ttl time.Duration) {
+	if secs := int(ttl / time.Second); secs > 0 {
+		e["ttl"] = json.Number(strconv.Itoa(secs))
+	}
 }
 
 // ItemWait builds an unsealed item.wait.

@@ -102,6 +102,7 @@ func cmdRegister(e *env, args []string) int {
 		leaseExpires = at.Add(e.ttl)
 	}
 	add := weave.ItemAdd(space, title, owner, ws, waits, []string(makes), by, at, leaseExpires)
+	weave.SetTTL(add, e.ttl)
 	events := []event.Event{add}
 	if *triage {
 		// The triage fact carries the item's id, and the id is the hash of the
@@ -127,7 +128,6 @@ func cmdRegister(e *env, args []string) int {
 	// that is already true is met and the new events alone cannot know that.
 	// Only if that read fails does it fall back to the events just written.
 	st, width := weave.New(), 64
-	st.TTL = e.ttl
 	for _, ev := range events {
 		_ = st.Apply(ev)
 	}
@@ -135,6 +135,7 @@ func cmdRegister(e *env, args []string) int {
 		st, width = all, idWidth(all)
 	}
 	printItem(e, st, st.Items[add.ID()], width, *asJSON)
+	e.notifyUser(dir, st, st.Items[add.ID()], st.Items[add.ID()].Waits)
 	return exitOK
 }
 
@@ -231,6 +232,9 @@ func cmdWait(e *env, args []string) int {
 		fmt.Fprintf(e.stderr, "wv: already waiting on %s; nothing written\n", fact)
 	}
 	printItem(e, st, it, idWidth(st), *asJSON)
+	if !already {
+		e.notifyUser(dir, st, it, []weave.Wait{{Fact: fact, Ask: strings.TrimSpace(*ask)}})
+	}
 	return exitOK
 }
 

@@ -36,9 +36,9 @@ type Lease struct {
 
 type renewal struct{ at, expires time.Time }
 
-func (s *State) ttl() time.Duration {
-	if s.TTL > 0 {
-		return s.TTL
+func (it *Item) ttl() time.Duration {
+	if it.TTL > 0 {
+		return it.TTL
 	}
 	return DefaultTTL
 }
@@ -84,12 +84,12 @@ func (s *State) LastSeen(actor string, t time.Time) (time.Time, bool) {
 	return ts[i-1], true
 }
 
-// LiveAt reports whether an agent was live at t: it wrote within one TTL
+// LiveAt reports whether an agent was live at t: it wrote within the window
 // before it. There is no daemon and no process table to ask, so the log is
 // the only evidence of life there is (D6).
-func (s *State) LiveAt(actor string, t time.Time) bool {
+func (s *State) LiveAt(actor string, t time.Time, window time.Duration) bool {
 	last, ok := s.LastSeen(actor, t)
-	return ok && t.Sub(last) < s.ttl()
+	return ok && t.Sub(last) < window
 }
 
 // IsUser reports whether an actor is a person rather than an agent session.
@@ -135,10 +135,10 @@ func (s *State) LeaseOf(it *Item, now time.Time) *Lease {
 		// D6: the last wait landed, nobody has taken or released the item
 		// since, and its last owner was live at that moment.
 		t, ok := s.wakeTime(it, now)
-		if !ok || !t.After(it.leaseEventAt) || it.Owner == "" || IsUser(it.Owner) || !s.LiveAt(it.Owner, t) {
+		if !ok || !t.After(it.leaseEventAt) || it.Owner == "" || IsUser(it.Owner) || !s.LiveAt(it.Owner, t, it.ttl()) {
 			return nil
 		}
-		l = &Lease{Holder: it.Owner, At: t, Expires: t.Add(s.ttl()), Woken: true}
+		l = &Lease{Holder: it.Owner, At: t, Expires: t.Add(it.ttl()), Woken: true}
 	}
 	out := *l
 	// Every renewal the holder wrote while the lease was live extends it.

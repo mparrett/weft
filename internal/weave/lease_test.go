@@ -106,10 +106,10 @@ func TestLivenessToleratesOutOfOrderClocks(t *testing.T) {
 	s := New()
 	apply(t, s, FactAssert("f:late", "", "claude:a", t0.Add(time.Hour)))
 	apply(t, s, FactAssert("f:early", "", "claude:a", t0))
-	if !s.LiveAt("claude:a", t0.Add(10*time.Minute)) {
+	if !s.LiveAt("claude:a", t0.Add(10*time.Minute), DefaultTTL) {
 		t.Error("an earlier write that came later in the file was not found")
 	}
-	if s.LiveAt("claude:a", t0.Add(45*time.Minute)) {
+	if s.LiveAt("claude:a", t0.Add(45*time.Minute), DefaultTTL) {
 		t.Error("live 45m after its only write before then")
 	}
 }
