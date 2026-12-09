@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "at": "2026-03-01T12:10:00.000000000Z",
+  "since": "2026-02-28T12:10:00.000000000Z",
+  "columns": [
+    {
+      "fact": "time:2026-03-02T00:00:00Z",
+      "since": "2026-03-01T12:00:05.000000000Z",
+      "waiters": 1,
+      "releases": 1,
+      "orphan": false,
+      "dead": false,
+      "producers": [
+        {
+          "kind": "clock",
+          "who": "clock"
+        }
+      ]
+    },
+    {
+      "fact": "user:alex:triage-1520b30d",
+      "since": "2026-03-01T12:00:08.000000000Z",
+      "waiters": 1,
+      "releases": 1,
+      "orphan": false,
+      "dead": false,
+      "producers": [
+        {
+          "kind": "user",
+          "who": "user:alex"
+        }
+      ]
+    }
+  ],
+  "lanes": [
+    {
+      "key": "time:2026-03-02T00:00:00Z",
+      "waits": [
+        "time:2026-03-02T00:00:00Z"
+      ],
+      "items": [
+        {
+          "id": "cc9445e2eda8286b488df6e0528dd9b53f70a62a9371ed59a5df3898086c6936",
+          "title": "update the docs",
+          "ns": "acme/api",
+          "state": "waiting",
+          "owner": "claude:s1",
+          "by": "claude:s1",
+          "at": "2026-03-01T12:00:05Z",
+          "waits": [
+            {
+              "fact": "pr:acme/api#212:fixes-pushed",
+              "met": true,
+              "settled": {
+                "fact": "pr:acme/api#212:fixes-pushed",
+                "true": true,
+                "by": "claude:s1",
+                "at": "2026-03-01T12:00:21Z",
+                "source": "asserted",
+                "item": "60ba0f9dcc89d3d033823fbb5cf09a953a23d6ac4088668321801eb005a9b141"
+              }
+            },
+            {
+              "fact": "time:2026-03-02T00:00:00Z",
+              "met": false
+            }
+          ],
+          "makes": []
+        }
+      ]
+    },
+    {
+      "key": "user:alex:triage-1520b30d",
+      "waits": [
+        "user:alex:triage-1520b30d"
+      ],
+      "items": [
+        {
+          "id": "1520b30dd186a939d5ee18a6d867ed112f707b81c590059e9b64c14fe29646ea",
+          "title": "untitled scrap",
+          "ns": "acme/api",
+          "state": "waiting",
+          "owner": "claude:s1",
+          "by": "claude:s1",
+          "at": "2026-03-01T12:00:08Z",
+          "waits": [
+            {
+              "fact": "user:alex:triage-1520b30d",
+              "ask": "what is this?",
+              "met": false
+            }
+          ],
+          "makes": []
+        }
+      ]
+    }
+  ],
+  "ready": [],
+  "doing": [
+    {
+      "agent": "claude:s1",
+      "items": [
+        {
+          "id": "4f86ce346e53a2fb2ee249334d640d0f6ec6559a3624e6eae6f22f294e14f8b6",
+          "title": "in flight",
+          "ns": "acme/api",
+          "state": "doing",
+          "owner": "claude:s1",
+          "by": "claude:s1",
+          "at": "2026-03-01T12:00:16Z",
+          "waits": [],
+          "makes": [],
+          "lease": {
+            "holder": "claude:s1",
+            "expires": "2026-03-01T12:30:16Z"
+          }
+        }
+      ]
+    }
+  ],
+  "done": [
+    {
+      "id": "60ba0f9dcc89d3d033823fbb5cf09a953a23d6ac4088668321801eb005a9b141",
+      "title": "push the retry fix",
+      "ns": "acme/api",
+      "workstream": "auth",
+      "state": "done",
+      "owner": "claude:s1",
+      "by": "claude:s1",
+      "at": "2026-03-01T12:00:02Z",
+      "waits": [
+        {
+          "fact": "user:alex:approve-push",
+          "ask": "ok to push?",
+          "met": true,
+          "settled": {
+            "fact": "user:alex:approve-push",
+            "true": true,
+            "by": "claude:s1",
+            "at": "2026-03-01T12:00:19Z",
+            "source": "inferred",
+            "for_user": "alex"
+          }
+        }
+      ],
+      "makes": [
+        {
+          "fact": "pr:acme/api#212:fixes-pushed",
+          "true": true,
+          "by": "claude:s1",
+          "at": "2026-03-01T12:00:21Z",
+          "source": "asserted",
+          "item": "60ba0f9dcc89d3d033823fbb5cf09a953a23d6ac4088668321801eb005a9b141"
+        }
+      ],
+      "marked_by": "claude:s1",
+      "marked_at": "2026-03-01T12:00:21Z"
+    },
+    {
+      "id": "7447f69eac41f9586f2594d7fb0d80d5ff4759fd50e146e8785d819513be846c",
+      "title": "abandoned idea",
+      "ns": "acme/web",
+      "state": "cancelled",
+      "owner": "claude:s1",
+      "by": "claude:s1",
+      "at": "2026-03-01T12:00:11Z",
+      "waits": [],
+      "makes": [],
+      "marked_by": "claude:s1",
+      "marked_at": "2026-03-01T12:00:14Z"
+    }
+  ],
+  "settled": [
+    {
+      "fact": "pr:acme/api#212:fixes-pushed",
+      "at": "2026-03-01T12:00:21.000000000Z",
+      "by": "claude:s1",
+      "source": "asserted",
+      "item": "60ba0f9dcc89d3d033823fbb5cf09a953a23d6ac4088668321801eb005a9b141"
+    },
+    {
+      "fact": "user:alex:approve-push",
+      "at": "2026-03-01T12:00:19.000000000Z",
+      "by": "claude:s1",
+      "source": "inferred",
+      "for_user": "alex"
+    }
+  ],
+  "agents": [
+    {
+      "id": "claude:s1",
+      "kind": "agent",
+      "last_seen": "2026-03-01T12:00:21.000000000Z",
+      "live": true,
+      "doing": 1,
+      "ready": 0,
+      "waiting": 2
+    },
+    {
+      "id": "user:alex",
+      "kind": "user",
+      "live": false,
+      "doing": 0,
+      "ready": 0,
+      "waiting": 0
+    },
+    {
+      "id": "clock",
+      "kind": "clock",
+      "doing": 0,
+      "ready": 0,
+      "waiting": 0
+    }
+  ]
+}

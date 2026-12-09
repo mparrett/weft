@@ -88,6 +88,10 @@ type waitJSON struct {
 	Fact string `json:"fact"`
 	Ask  string `json:"ask,omitempty"`
 	Met  bool   `json:"met"`
+	// Settled is how a met wait became true, carried on the wait itself so a
+	// consumer never has to look the fact up elsewhere — and so a relayed
+	// user: fact is marked here too.
+	Settled *factJSON `json:"settled,omitempty"`
 }
 
 type factJSON struct {
@@ -99,7 +103,16 @@ type factJSON struct {
 	ForUser string `json:"for_user,omitempty"`
 	Item    string `json:"item,omitempty"`
 	Adapter string `json:"adapter,omitempty"`
+	// SeenBy is who was reading when an adapter observed the fact. By is then
+	// the adapter, because the reader did not decide anything.
+	SeenBy string `json:"seen_by,omitempty"`
 }
+
+// Ids for the two things that settle facts without being an actor.
+const (
+	clockID       = "clock"
+	adapterPrefix = "adapter:"
+)
 
 type itemJSON struct {
 	ID         string     `json:"id"`
@@ -132,6 +145,26 @@ func factToJSON(name string, f *weave.Fact) factJSON {
 	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item, Adapter: f.Adapter}
 }
 
+// settledJSON is factToJSON for any met fact, including one the clock made
+// true, which has no record in the log. nil when the fact is not yet true.
+func settledJSON(st *weave.State, name string, now time.Time) *factJSON {
+	if !st.Met(name, now) {
+		return nil
+	}
+	if f := st.Facts[name]; f != nil {
+		out := factToJSON(name, f)
+		// Only here and on the board is an observed fact "by" its adapter.
+		// factToJSON keeps the recording actor, which is what who/assert/makes
+		// have always printed and what their consumers read as an actor id.
+		if f.Adapter != "" {
+			out.By, out.SeenBy = adapterPrefix+f.Adapter, f.By
+		}
+		return &out
+	}
+	n := weave.ParseFact(name)
+	return &factJSON{Fact: name, True: true, By: clockID, At: stamp(n.When), Source: "observed"}
+}
+
 func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
 	out := itemJSON{
 		ID: it.ID, Title: it.Title, NS: it.NS, Workstream: it.Workstream,
@@ -139,7 +172,7 @@ func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
 		Waits: []waitJSON{}, Makes: []factJSON{},
 	}
 	for _, w := range it.Waits {
-		out.Waits = append(out.Waits, waitJSON{Fact: w.Fact, Ask: w.Ask, Met: st.Met(w.Fact, now)})
+		out.Waits = append(out.Waits, waitJSON{Fact: w.Fact, Ask: w.Ask, Met: st.Met(w.Fact, now), Settled: settledJSON(st, w.Fact, now)})
 	}
 	for _, m := range it.Makes {
 		out.Makes = append(out.Makes, factToJSON(m, st.Facts[m]))
