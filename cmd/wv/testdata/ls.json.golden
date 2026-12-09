@@ -1,12 +1,12 @@
 [
   {
-    "id": "ff0861d80a23299156ad58400aab8be437df243654f6f7d31e84965061fc98ca",
+    "id": "e22d23657065c2da06c38b32bee186202782ac7764f7e1b8dc0a46eeae0fff34",
     "title": "update the docs",
     "ns": "acme/api",
     "state": "waiting",
     "owner": "claude:s1",
     "by": "claude:s1",
-    "at": "2026-03-01T12:00:03Z",
+    "at": "2026-03-01T12:00:05Z",
     "waits": [
       {
         "fact": "pr:acme/api#212:fixes-pushed",
@@ -20,20 +20,35 @@
     "makes": []
   },
   {
-    "id": "8190e220438856d3c0e7085ea0566b64fb8101668c82d15c2869028b26251883",
+    "id": "2f74a79fa0221d3778e34c5ccfd2636f631515db66795f493e42a492f6f0bf21",
     "title": "untitled scrap",
     "ns": "acme/api",
     "state": "waiting",
     "owner": "claude:s1",
     "by": "claude:s1",
-    "at": "2026-03-01T12:00:05Z",
+    "at": "2026-03-01T12:00:08Z",
     "waits": [
       {
-        "fact": "user:alex:triage-8190e220",
+        "fact": "user:alex:triage-2f74a79f",
         "ask": "what is this?",
         "met": false
       }
     ],
     "makes": []
+  },
+  {
+    "id": "03b15ffd605d57265bc3eb0c760bd721ca3e8ed49a1fb25aa8b6c1d73d6b8215",
+    "title": "in flight",
+    "ns": "acme/api",
+    "state": "doing",
+    "owner": "claude:s1",
+    "by": "claude:s1",
+    "at": "2026-03-01T12:00:16Z",
+    "waits": [],
+    "makes": [],
+    "lease": {
+      "holder": "claude:s1",
+      "expires": "2026-03-01T12:30:16Z"
+    }
   }
 ]

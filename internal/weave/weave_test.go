@@ -37,7 +37,7 @@ func TestStateIsDerivedInPrecedenceOrder(t *testing.T) {
 		for _, w := range waits {
 			ws = append(ws, Wait{Fact: w})
 		}
-		e := apply(t, s, ItemAdd("acme/api", title, "agent:a", "", ws, nil, "agent:a", t0))
+		e := apply(t, s, ItemAdd("acme/api", title, "agent:a", "", ws, nil, "agent:a", t0, time.Time{}))
 		return s.Items[e.ID()]
 	}
 	ready := add("no waits")
@@ -55,7 +55,9 @@ func TestStateIsDerivedInPrecedenceOrder(t *testing.T) {
 	}{
 		{ready, StateReady},
 		{waiting, StateWaiting},
-		{met, StateReady},
+		// Its wait landed while its owner was live, so it went straight back
+		// to them (D6).
+		{met, StateDoing},
 		{doneWhileWaiting, StateDone},
 		{cancelled, StateCancelled},
 	} {
@@ -69,9 +71,9 @@ func TestStateIsDerivedInPrecedenceOrder(t *testing.T) {
 // mark stands, so a late cancel cannot disown facts a done already asserted.
 func TestDoneAssertsMakesAndCancelDoesNot(t *testing.T) {
 	s := New()
-	a := apply(t, s, ItemAdd("n", "a", "x", "", nil, []string{"a:built"}, "x", t0))
-	b := apply(t, s, ItemAdd("n", "b", "x", "", nil, []string{"b:built"}, "x", t0))
-	w := apply(t, s, ItemAdd("n", "waiter", "x", "", []Wait{{Fact: "a:built"}}, nil, "x", t0))
+	a := apply(t, s, ItemAdd("n", "a", "x", "", nil, []string{"a:built"}, "x", t0, time.Time{}))
+	b := apply(t, s, ItemAdd("n", "b", "x", "", nil, []string{"b:built"}, "x", t0, time.Time{}))
+	w := apply(t, s, ItemAdd("n", "waiter", "x", "", []Wait{{Fact: "a:built"}}, nil, "x", t0, time.Time{}))
 
 	apply(t, s, ItemMark(KindItemCancel, b.ID(), "x", t0))
 	if s.Facts["b:built"] != nil {
@@ -85,8 +87,8 @@ func TestDoneAssertsMakesAndCancelDoesNot(t *testing.T) {
 	if f == nil || f.Item != a.ID() || f.By != "agent:finisher" {
 		t.Fatalf("done did not assert a:built with its provenance: %+v", f)
 	}
-	if got := s.StateOf(s.Items[w.ID()], t0); got != StateReady {
-		t.Errorf("waiter is %s after its fact landed, want ready", got)
+	if got := s.StateOf(s.Items[w.ID()], t0.Add(time.Minute)); got != StateDoing {
+		t.Errorf("waiter is %s after its fact landed, want doing for its live owner", got)
 	}
 	apply(t, s, ItemMark(KindItemCancel, a.ID(), "x", t0.Add(2*time.Minute)))
 	if s.Items[a.ID()].Mark != StateDone || s.Facts["a:built"] == nil {
@@ -98,7 +100,7 @@ func TestDoneAssertsMakesAndCancelDoesNot(t *testing.T) {
 // stored.
 func TestTimeFactIsMetByTheClockAlone(t *testing.T) {
 	s := New()
-	e := apply(t, s, ItemAdd("n", "deferred", "x", "", []Wait{{Fact: "time:2026-03-02T00:00:00Z"}}, nil, "x", t0))
+	e := apply(t, s, ItemAdd("n", "deferred", "x", "", []Wait{{Fact: "time:2026-03-02T00:00:00Z"}}, nil, "x", t0, time.Time{}))
 	it := s.Items[e.ID()]
 	if got := s.StateOf(it, t0); got != StateWaiting {
 		t.Errorf("before the date: %s", got)
@@ -158,7 +160,7 @@ func TestValidateFact(t *testing.T) {
 
 func TestResolveByPrefix(t *testing.T) {
 	s := New()
-	a := apply(t, s, ItemAdd("n", "a", "x", "", nil, nil, "x", t0))
+	a := apply(t, s, ItemAdd("n", "a", "x", "", nil, nil, "x", t0, time.Time{}))
 	if it, err := s.Resolve(a.ID()[:9]); err != nil || it.ID != a.ID() {
 		t.Fatalf("prefix did not resolve: %v", err)
 	}

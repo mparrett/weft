@@ -47,6 +47,8 @@ type env struct {
 	stdout io.Writer
 	stderr io.Writer
 	now    func() time.Time
+	// ttl is the lease length and liveness window every fold derives with.
+	ttl time.Duration
 }
 
 var commands map[string]command
@@ -58,6 +60,10 @@ func init() {
 		"done":     {"mark an item done, asserting the facts it makes", cmdMark(weave.KindItemDone)},
 		"cancel":   {"mark an item cancelled; asserts nothing", cmdMark(weave.KindItemCancel)},
 		"assert":   {"assert a fact no item makes", cmdAssert},
+		"take":     {"start doing a ready item: a lease that expires unless renewed", cmdTake},
+		"release":  {"stop doing an item; it goes back to ready and remembers you", cmdRelease},
+		"next":     {"take the next ready item in your repo and workstream", cmdNext},
+		"adopt":    {"take over what an earlier session of yours owned", cmdAdopt},
 		"ls":       {"list items with their derived state", cmdLs},
 		"show":     {"print one item: its waits, asks and the facts it makes", cmdShow},
 		"env":      {"print the store, actor, handle and namespace in use, and why", cmdEnv},
@@ -91,6 +97,14 @@ func runAt(now func() time.Time, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "wv: unknown command %q\n\n", args[0])
 		usage(stderr)
 		return exitUsage
+	}
+	if dir, _, err := resolveHome(); err == nil {
+		e.ttl = resolveTTL(dir)
+	}
+	// Any wv call by a lease holder renews its leases (D2). env is exempt: it
+	// is the command for finding out where you are before writing anything.
+	if args[0] != "env" {
+		e.touch()
 	}
 	return cmd.run(e, args[1:])
 }
@@ -179,8 +193,9 @@ func openStore() (*store.Store, string, error) {
 }
 
 // foldState reads the whole log into a State.
-func foldState(fold func(func(event.Event) error) error) (*weave.State, error) {
+func (e *env) foldState(fold func(func(event.Event) error) error) (*weave.State, error) {
 	st := weave.New()
+	st.TTL = e.ttl
 	return st, fold(st.Apply)
 }
 

@@ -47,8 +47,9 @@ type Item struct {
 	NS         string
 	Title      string
 	Workstream string
-	// Owner is the last owner. With no lease (leases are not built yet) it is
-	// whoever the item was registered for.
+	// Owner is the last owner: whoever the item was registered for, until
+	// someone takes it. It outlives the lease, which is how an expired or
+	// waiting item remembers who had its context (D2).
 	Owner  string
 	By     string
 	Source string
@@ -60,6 +61,12 @@ type Item struct {
 	Mark   string
 	MarkAt time.Time
 	MarkBy string
+
+	// lease is the last lease an event recorded, live or not; LeaseOf decides.
+	// leaseEventAt is when a take or release last touched the item, and a wake
+	// (D6) only counts if it came after.
+	lease        *Lease
+	leaseEventAt time.Time
 }
 
 // Fact is a settled fact: who made it true, when, and how they knew.
@@ -81,24 +88,44 @@ type Fact struct {
 type State struct {
 	Items map[string]*Item
 	Facts map[string]*Fact
-	order []string
+	// TTL is the reader's lease length and liveness window; zero means
+	// DefaultTTL. It is the reader's because a woken lease (D6) is derived and
+	// has no event to carry an expiry of its own.
+	TTL time.Duration
+
+	order    []string
+	seen     map[string][]time.Time
+	renewals map[string][]renewal
+	owned    map[string][]string
 }
 
 // New returns an empty state.
 func New() *State {
-	return &State{Items: map[string]*Item{}, Facts: map[string]*Fact{}}
+	return &State{
+		Items: map[string]*Item{}, Facts: map[string]*Fact{},
+		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{},
+	}
 }
 
 // Apply folds one event. Unknown kinds and events naming unknown items are
 // ignored rather than rejected: the log outlives the reader's version.
 func (s *State) Apply(e event.Event) error {
 	at, _ := time.Parse(time.RFC3339, e.Str("at"))
+	s.noteSeen(e.Str("by"), at)
 	switch e.Kind() {
 	case KindItemAdd:
 		it := &Item{
 			ID: e.ID(), NS: e.Str("ns"), Title: e.Str("title"),
-			Workstream: e.Str("workstream"), Owner: e.Str("owner"),
-			By: e.Str("by"), Source: e.Str("source"), At: at,
+			Workstream: e.Str("workstream"),
+			By:         e.Str("by"), Source: e.Str("source"), At: at,
+		}
+		s.Items[it.ID] = it
+		s.setOwner(it, e.Str("owner"))
+		// register --take: the lease rides in the item.add, so there is no
+		// moment at which the item exists and is up for grabs.
+		if expires, err := time.Parse(time.RFC3339, e.Str("lease_expires")); err == nil {
+			it.lease = &Lease{Holder: it.Owner, At: at, Expires: expires}
+			it.leaseEventAt = at
 		}
 		if ws, ok := e["waits"].([]any); ok {
 			for _, w := range ws {
@@ -118,14 +145,17 @@ func (s *State) Apply(e event.Event) error {
 				}
 			}
 		}
-		s.Items[it.ID] = it
 		s.order = append(s.order, it.ID)
 	case KindItemWait:
 		it := s.Items[e.Str("item")]
 		if it == nil || it.Mark != "" {
 			return nil
 		}
-		it.addWait(Wait{Fact: e.Str("fact"), Ask: e.Str("ask"), At: at, By: e.Str("by")})
+		// A new wait ends the lease and keeps the owner (D2): the holder is
+		// saying it cannot go on, and the item should come back to it.
+		if it.addWait(Wait{Fact: e.Str("fact"), Ask: e.Str("ask"), At: at, By: e.Str("by")}) {
+			it.lease = nil
+		}
 	case KindItemDone, KindItemCancel:
 		it := s.Items[e.Str("item")]
 		// The first mark stands. A later one is a writer that raced or a retry
@@ -148,20 +178,24 @@ func (s *State) Apply(e event.Event) error {
 			Name: e.Str("fact"), At: at, By: e.Str("by"),
 			Source: e.Str("source"), ForUser: e.Str("for_user"),
 		})
+	default:
+		s.applyLease(e, at)
 	}
 	return nil
 }
 
-func (it *Item) addWait(w Wait) {
+// addWait reports whether the wait was new.
+func (it *Item) addWait(w Wait) bool {
 	if w.Fact == "" {
-		return
+		return false
 	}
 	for _, have := range it.Waits {
 		if have.Fact == w.Fact {
-			return
+			return false
 		}
 	}
 	it.Waits = append(it.Waits, w)
+	return true
 }
 
 // settle records a fact as true. Facts are true or not yet, never false again,
@@ -207,13 +241,16 @@ func (s *State) Unmet(it *Item, now time.Time) []Wait {
 }
 
 // StateOf derives an item's state (D1): marked, else waiting if any wait is
-// unmet, else ready.
+// unmet, else doing if it has a live lease, else ready.
 func (s *State) StateOf(it *Item, now time.Time) string {
 	if it.Mark != "" {
 		return it.Mark
 	}
 	if len(s.Unmet(it, now)) > 0 {
 		return StateWaiting
+	}
+	if s.LeaseOf(it, now) != nil {
+		return StateDoing
 	}
 	return StateReady
 }
@@ -287,7 +324,9 @@ func waitPayload(w Wait) map[string]any {
 
 // ItemAdd builds an unsealed item.add. The caller seals it, directly or via
 // event.InTx, and the sealed id is the item's id.
-func ItemAdd(ns, title, owner, workstream string, waits []Wait, makes []string, actor string, at time.Time) event.Event {
+//
+// A non-zero leaseExpires registers the item already taken by its owner.
+func ItemAdd(ns, title, owner, workstream string, waits []Wait, makes []string, actor string, at, leaseExpires time.Time) event.Event {
 	e := event.New(KindItemAdd, actor, event.SourceAsserted, at)
 	e["ns"] = ns
 	e["title"] = title
@@ -306,6 +345,9 @@ func ItemAdd(ns, title, owner, workstream string, waits []Wait, makes []string, 
 		ms = append(ms, m)
 	}
 	e["makes"] = ms
+	if !leaseExpires.IsZero() {
+		e["lease_expires"] = leaseExpires.Format(time.RFC3339Nano)
+	}
 	return e
 }
 

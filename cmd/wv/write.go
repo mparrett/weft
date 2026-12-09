@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -58,9 +57,16 @@ func cmdRegister(e *env, args []string) int {
 	triage := fs.Bool("triage", false, "wait on the operator's triage of this item")
 	nsFlag := fs.String("ns", "", "the `repo` this item belongs to (default: resolved from the directory)")
 	workstream := fs.String("workstream", "", "the `workstream` this item belongs to (default: $WEAVE_WORKSTREAM)")
+	take := fs.Bool("take", false, "start doing the item now")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	if code, ok := parseFlags(e, fs, args); !ok {
 		return code
+	}
+	if *take && (len(waitFlags) > 0 || *triage || strings.TrimSpace(*forWho) != "") {
+		// An item never has an unmet wait and a live lease at once (D2), and a
+		// lease is taken by its holder, never handed to someone else.
+		fmt.Fprintln(e.stderr, "wv register: --take cannot be combined with --wait, --triage or --for")
+		return exitUsage
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
 		fmt.Fprintln(e.stderr, `usage: wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent] [--triage]`)
@@ -88,13 +94,14 @@ func cmdRegister(e *env, args []string) int {
 	if space == "" {
 		space, _ = resolveNS(dir)
 	}
-	ws := strings.TrimSpace(*workstream)
-	if ws == "" {
-		ws = strings.TrimSpace(os.Getenv("WEAVE_WORKSTREAM"))
-	}
+	ws := resolveWorkstream(*workstream)
 
 	at := e.now()
-	add := weave.ItemAdd(space, title, owner, ws, waits, []string(makes), by, at)
+	var leaseExpires time.Time
+	if *take {
+		leaseExpires = at.Add(e.ttl)
+	}
+	add := weave.ItemAdd(space, title, owner, ws, waits, []string(makes), by, at, leaseExpires)
 	events := []event.Event{add}
 	if *triage {
 		// The triage fact carries the item's id, and the id is the hash of the
@@ -120,10 +127,11 @@ func cmdRegister(e *env, args []string) int {
 	// that is already true is met and the new events alone cannot know that.
 	// Only if that read fails does it fall back to the events just written.
 	st, width := weave.New(), 64
+	st.TTL = e.ttl
 	for _, ev := range events {
 		_ = st.Apply(ev)
 	}
-	if all, err := foldState(s.Fold); err == nil && all.Items[add.ID()] != nil {
+	if all, err := e.foldState(s.Fold); err == nil && all.Items[add.ID()] != nil {
 		st, width = all, idWidth(all)
 	}
 	printItem(e, st, st.Items[add.ID()], width, *asJSON)
@@ -194,7 +202,7 @@ func cmdWait(e *env, args []string) int {
 		// Resolved inside the transaction, so the item cannot be marked done
 		// between the check and the append.
 		var err error
-		if st, err = foldState(fold); err != nil {
+		if st, err = e.foldState(fold); err != nil {
 			return nil, err
 		}
 		if it, err = st.Resolve(fs.Arg(0)); err != nil {
@@ -258,7 +266,7 @@ func cmdMark(kind string) func(*env, []string) int {
 		already := false
 		err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
 			var err error
-			if st, err = foldState(fold); err != nil {
+			if st, err = e.foldState(fold); err != nil {
 				return nil, err
 			}
 			if it, err = st.Resolve(fs.Arg(0)); err != nil {
@@ -355,7 +363,7 @@ func cmdAssert(e *env, args []string) int {
 	already := false
 	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
 		var err error
-		if st, err = foldState(fold); err != nil {
+		if st, err = e.foldState(fold); err != nil {
 			return nil, err
 		}
 		if st.Facts[fact] != nil {

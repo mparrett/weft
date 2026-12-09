@@ -1,0 +1,357 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+// at moves the runner's clock to t0+d. Readings still advance, by a
+// millisecond each, so two events in one test never share a timestamp.
+func (r *runner) at(d time.Duration) {
+	n := 0
+	r.now = func() time.Time {
+		n++
+		return t0.Add(d + time.Duration(n)*time.Millisecond)
+	}
+}
+
+func (r *runner) as(actor string) { r.t.Setenv("WEAVE_ACTOR", actor) }
+
+func (r *runner) item(id string) itemJSON {
+	r.t.Helper()
+	var it itemJSON
+	if err := json.Unmarshal([]byte(r.ok("show", id, "--json")), &it); err != nil {
+		r.t.Fatal(err)
+	}
+	return it
+}
+
+// D2: expiry is computed on read. Nothing is written when a lease lapses, and
+// the item remembers who had it.
+func TestLeaseExpiresOnReadWithNoWrite(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	id := r.id("fix the flake")
+	r.ok("take", id)
+	if it := r.item(id); it.State != "doing" || it.Lease == nil || it.Lease.Holder != "claude:s1" {
+		t.Fatalf("after take: %+v", it)
+	}
+	before := logBytes(t, dir)
+
+	r.at(31 * time.Minute)
+	it := r.item(id)
+	if it.State != "ready" || it.Lease != nil {
+		t.Errorf("31m later: state %s, lease %+v; want ready with no lease", it.State, it.Lease)
+	}
+	if it.Owner != "claude:s1" {
+		t.Errorf("expired item forgot its last owner: %q", it.Owner)
+	}
+	r.ok("ls")
+	if !bytes.Equal(before, logBytes(t, dir)) {
+		t.Error("reading an expired lease wrote to the log")
+	}
+}
+
+// D2: any wv call by the holder renews, but only once the lease is past half
+// its life, so calls inside that window append nothing.
+func TestHolderCallsRenewThrottled(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	id := r.id("fix the flake")
+	r.ok("take", id)
+	before := logBytes(t, dir)
+
+	for _, d := range []time.Duration{time.Minute, 5 * time.Minute, 14 * time.Minute} {
+		r.at(d)
+		r.ok("ls")
+	}
+	if !bytes.Equal(before, logBytes(t, dir)) {
+		t.Fatal("reads inside the throttle grew the log")
+	}
+
+	r.at(20 * time.Minute)
+	r.ok("ls")
+	after := logBytes(t, dir)
+	if n := bytes.Count(after, []byte("\n")) - bytes.Count(before, []byte("\n")); n != 1 {
+		t.Fatalf("a read past half the TTL appended %d events, want 1", n)
+	}
+	if last := lastEvent(t, dir); last.Kind() != "agent.seen" {
+		t.Errorf("renewal was written as %s", last.Kind())
+	}
+	r.ok("ls")
+	if !bytes.Equal(after, logBytes(t, dir)) {
+		t.Error("a second read right after a renewal grew the log")
+	}
+
+	// 40m after the take the original lease is long gone; the renewal at 20m
+	// carries it to 50m.
+	r.as("user:alex")
+	r.at(40 * time.Minute)
+	if it := r.item(id); it.State != "doing" {
+		t.Errorf("renewed lease did not hold: %s", it.State)
+	}
+	r.at(51 * time.Minute)
+	if it := r.item(id); it.State != "ready" {
+		t.Errorf("renewed lease never expired: %s", it.State)
+	}
+}
+
+// Someone else's calls renew nothing.
+func TestOnlyTheHolderRenews(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("fix the flake")
+	r.ok("take", id)
+	r.as("claude:s2")
+	r.at(20 * time.Minute)
+	r.ok("ls")
+	r.at(31 * time.Minute)
+	if it := r.item(id); it.State != "ready" {
+		t.Errorf("another agent's read kept the lease alive: %s", it.State)
+	}
+}
+
+// D2: a new wait ends the lease and keeps the owner.
+func TestAddingAWaitEndsTheLease(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("ship it", "--take")
+	if it := r.item(id); it.State != "doing" {
+		t.Fatalf("register --take: %s", it.State)
+	}
+	r.ok("wait", id, "user:alex:go", "--ask", "ok to ship?")
+	it := r.item(id)
+	if it.State != "waiting" || it.Lease != nil || it.Owner != "claude:s1" {
+		t.Errorf("after wait: state %s, lease %+v, owner %s", it.State, it.Lease, it.Owner)
+	}
+}
+
+// D6: when the last wait lands the item goes straight to its last owner if
+// that agent is live, and to ready if it is not.
+func TestWakeGoesToALiveOwnerElseReady(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	soon := r.id("soon", "--wait", "user:alex:a")
+	late := r.id("late", "--wait", "user:alex:b")
+
+	r.as("user:alex")
+	r.at(5 * time.Minute)
+	out := r.ok("assert", "user:alex:a")
+	if !strings.Contains(out, "woke") || !strings.Contains(out, "doing") {
+		t.Errorf("assert did not report the wake as doing:\n%s", out)
+	}
+	it := r.item(soon)
+	if it.State != "doing" || it.Lease == nil || it.Lease.Holder != "claude:s1" || !it.Lease.Woken {
+		t.Errorf("woken item: %+v, lease %+v", it.State, it.Lease)
+	}
+
+	// Two hours on, claude:s1 has written nothing: it is not live.
+	r.at(2 * time.Hour)
+	r.ok("assert", "user:alex:b")
+	if it := r.item(late); it.State != "ready" || it.Owner != "claude:s1" {
+		t.Errorf("item woken for a dead owner: state %s, owner %s", it.State, it.Owner)
+	}
+	// And the woken lease on the first lapsed, since its holder never came back.
+	if it := r.item(soon); it.State != "ready" {
+		t.Errorf("woken lease never expired: %s", it.State)
+	}
+}
+
+// An agent that only polls stays live, so its item comes back to it.
+func TestPollingKeepsAWaitingOwnerLive(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("later", "--wait", "user:alex:go")
+	for d := 10 * time.Minute; d <= 2*time.Hour; d += 10 * time.Minute {
+		r.at(d)
+		r.ok("ls")
+	}
+	r.as("user:alex")
+	r.at(2*time.Hour + time.Minute)
+	r.ok("assert", "user:alex:go")
+	if it := r.item(id); it.State != "doing" {
+		t.Errorf("a polling owner's item went to %s, want doing", it.State)
+	}
+}
+
+// A wait on a fact that was already true never held the item up, so nothing
+// lands and it is simply ready.
+func TestAWaitThatWasAlreadyTrueDoesNotWake(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.ok("assert", "ci:green")
+	id := r.id("deploy", "--wait", "ci:green")
+	if it := r.item(id); it.State != "ready" {
+		t.Errorf("state %s, want ready", it.State)
+	}
+}
+
+func TestTakeRules(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	free := r.id("free")
+	blocked := r.id("blocked", "--wait", "ci:green")
+	r.ok("take", free)
+
+	if code, _, stderr := r.run("take", blocked); code != exitRejected || !strings.Contains(stderr, "ci:green") {
+		t.Errorf("take on a waiting item: exit %d, stderr %s", code, stderr)
+	}
+	r.as("claude:s2")
+	if code, _, stderr := r.run("take", free); code != exitRejected || !strings.Contains(stderr, "claude:s1") {
+		t.Errorf("take on another agent's item: exit %d, stderr %s", code, stderr)
+	}
+	// Once the lease lapses anyone may take it, and it remembers the new owner.
+	r.at(31 * time.Minute)
+	r.ok("take", free, "--ttl", "2h")
+	r.at(2 * time.Hour)
+	if it := r.item(free); it.State != "doing" || it.Owner != "claude:s2" {
+		t.Errorf("after retake: state %s, owner %s", it.State, it.Owner)
+	}
+	r.ok("done", free)
+	if code, _, _ := r.run("take", free); code != exitRejected {
+		t.Errorf("take on a done item: exit %d", code)
+	}
+}
+
+func TestRelease(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	id := r.id("try this", "--wait", "ci:green")
+	r.ok("assert", "ci:green") // wakes to claude:s1
+
+	r.as("claude:s2")
+	if code, _, _ := r.run("release", id); code != exitRejected {
+		t.Errorf("an agent released another agent's lease: exit %d", code)
+	}
+	r.as("claude:s1")
+	r.ok("release", id)
+	// A released item stays released: the wake that put it in doing is behind
+	// it and must not put it back.
+	if it := r.item(id); it.State != "ready" || it.Owner != "claude:s1" {
+		t.Errorf("after release: state %s, owner %s", it.State, it.Owner)
+	}
+	before := logBytes(t, dir)
+	r.ok("release", id)
+	if !bytes.Equal(before, logBytes(t, dir)) {
+		t.Error("releasing an idle item grew the log")
+	}
+	// The operator may release anyone's lease.
+	r.ok("take", id)
+	r.as("user:alex")
+	r.ok("release", id)
+	if it := r.item(id); it.State != "ready" {
+		t.Errorf("operator release: %s", it.State)
+	}
+}
+
+// D12: next never crosses a repo or a workstream.
+func TestNextStaysInItsRepoAndWorkstream(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	r.id("other repo", "--ns", "acme/web")
+	r.id("other workstream", "--workstream", "billing")
+	r.as("claude:s2")
+	theirs := r.id("registered by someone else")
+	r.as("claude:s1")
+	mine := r.id("mine, registered later")
+
+	before := logBytes(t, dir)
+	if out := r.ok("next", "--peek"); !strings.Contains(out, "mine, registered later") {
+		t.Errorf("peek did not prefer the caller's own item:\n%s", out)
+	}
+	if !bytes.Equal(before, logBytes(t, dir)) {
+		t.Error("next --peek wrote to the log")
+	}
+
+	var got []string
+	for i := 0; i < 2; i++ {
+		got = append(got, strings.Fields(r.ok("next"))[0])
+	}
+	if got[0] != mine || got[1] != theirs {
+		t.Errorf("next returned %v, want [%s %s]", got, mine, theirs)
+	}
+	if it := r.item(mine); it.State != "doing" {
+		t.Errorf("next did not take the item: %s", it.State)
+	}
+
+	code, stdout, stderr := r.run("next")
+	if code != exitOK || stdout != "" || !strings.Contains(stderr, "nothing ready in acme/api") {
+		t.Errorf("empty next: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if out := r.ok("next", "--json"); strings.TrimSpace(out) != "null" {
+		t.Errorf("empty next --json: %q", out)
+	}
+	// The two out-of-scope items are still ready, for the operator to route.
+	if out := r.ok("ls", "--state", "ready"); strings.Count(out, "\n") != 2 {
+		t.Errorf("out-of-scope items were touched:\n%s", out)
+	}
+	t.Setenv("WEAVE_WORKSTREAM", "billing")
+	if out := r.ok("next", "--peek"); !strings.Contains(out, "other workstream") {
+		t.Errorf("next in the billing workstream:\n%s", out)
+	}
+}
+
+// D7: a new session adopts an old one's leases, items and asks.
+func TestAdopt(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	held := r.id("half done", "--take")
+	parked := r.id("on approval", "--wait", "user:alex:go=ok to push?")
+
+	r.as("claude:s2")
+	r.at(10 * time.Minute)
+	out := r.ok("adopt", "s1")
+	for _, want := range []string{"half done", "on approval", "ask: ok to push?"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("adopt output missing %q:\n%s", want, out)
+		}
+	}
+	if it := r.item(held); it.State != "doing" || it.Lease.Holder != "claude:s2" {
+		t.Errorf("lease did not move: %+v", it)
+	}
+	if it := r.item(parked); it.Owner != "claude:s2" {
+		t.Errorf("waiting item did not move: owner %s", it.Owner)
+	}
+	// The lease keeps the time it had, it does not restart.
+	r.at(31 * time.Minute)
+	r.as("user:alex")
+	if it := r.item(held); it.State != "ready" {
+		t.Errorf("an adopted lease outlived its expiry: %s", it.State)
+	}
+	// The adopted item wakes to the new session.
+	r.as("claude:s2")
+	r.at(35 * time.Minute)
+	r.ok("ls")
+	r.as("user:alex")
+	r.ok("assert", "user:alex:go")
+	if it := r.item(parked); it.State != "doing" || it.Lease.Holder != "claude:s2" {
+		t.Errorf("adopted item woke to %+v", it.Lease)
+	}
+
+	before := logBytes(t, dir)
+	r.as("claude:s3")
+	r.ok("adopt", "claude:s1")
+	if !bytes.Equal(before, logBytes(t, dir)) {
+		t.Error("adopting an agent that owns nothing grew the log")
+	}
+	if code, _, _ := r.run("adopt", "claude:s3"); code != exitRejected {
+		t.Errorf("adopting yourself: exit %d", code)
+	}
+	if code, _, _ := r.run("adopt", "user:alex"); code != exitRejected {
+		t.Errorf("adopting a person: exit %d", code)
+	}
+}
+
+func TestRegisterTakeExcludesWaits(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	for _, extra := range [][]string{{"--wait", "ci:green"}, {"--triage"}, {"--for", "claude:s2"}} {
+		args := append([]string{"register", "x", "--take"}, extra...)
+		if code, _, _ := r.run(args...); code != exitUsage {
+			t.Errorf("wv %s: exit %d, want %d", strings.Join(args, " "), code, exitUsage)
+		}
+	}
+}

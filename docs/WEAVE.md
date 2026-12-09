@@ -91,18 +91,18 @@ expected failure in use; `wv orphans` is the guard.
 
 | Decision | State |
 |---|---|
-| D1 model and derived state (without *doing*) | built |
+| D1 model and derived state | built |
 | D4 done asserts; `wv assert`; `--for-user` | built |
 | D8 name grammar (parsed; nothing checks upstream yet) | built |
 | D9 own log, shared packages | built |
+| D2 leases: take, release, renewal on any call, expiry on read | built |
+| D6 affinity: a woken item goes to its live last owner | built |
+| D7 `wv adopt` (the session-start hook that suggests it is not part of this repo) | built |
+| D12 `wv next`, scoped to repo and workstream | built |
 | D3 `wv register` (the agent snippet is not written yet) | partly |
-| D2, D6, D7, D12 leases, affinity, identity handover, `wv next` | not yet |
 | D5, D10 `mine`, `waiting`, `who`, `orphans` | not yet |
 | D11 GitHub adapter | not yet |
 | D13 board | not yet |
-
-Until leases land, an item with no unmet wait is **ready**, and `owner` is
-whoever it was registered for.
 
 ## 3. Storage and events
 
@@ -118,6 +118,13 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 | `item.done` | `item` | Marks the item done and settles every fact in its `makes`. |
 | `item.cancel` | `item` | Marks the item cancelled. Settles nothing. |
 | `fact.assert` | `fact`, optional `for_user` | Settles the fact. With `for_user`, `source` is `inferred` and the fact is shown as relayed. |
+| `lease.take` | `item`, `holder`, `expires` | Records a lease and makes the holder the item's owner. |
+| `lease.release` | `item` | Ends the lease. The owner stays. |
+| `agent.seen` | `expires` | The actor was here: every lease of theirs that was live at `at` now runs to `expires`. |
+| `agent.adopt` | `from`, `to` | Open items owned by `from` are owned by `to`; live leases move with the expiry they had. |
+
+`item.add` may carry `lease_expires` (`wv register --take`), which registers the
+item already taken by its owner.
 
 Rules the fold keeps:
 
@@ -129,6 +136,37 @@ Rules the fold keeps:
   assertion. A calendar day starts at the reader's local midnight; an RFC 3339
   instant is exact.
 - **Unknown kinds are ignored**, as in weft.
+- **A new wait ends the lease** and keeps the owner. A repeated wait does not.
+- **An item with an unmet wait has no lease**, whatever the log says: a
+  `lease.take` on a waiting item is recorded and has no effect while it waits.
+
+### 3.1 Leases, liveness and wakes
+
+None of this is stored; each read derives it at its own now.
+
+- **TTL.** `$WEAVE_TTL`, else `ttl=` in the config, else 30m. It is the length
+  of a lease and the liveness window.
+- **Expiry.** A lease is live until its `expires`, extended by each
+  `agent.seen` its holder wrote while it was still live. A renewal written
+  after expiry revives nothing. An expired lease leaves the item ready, owned
+  by whoever held it.
+- **Renewal.** Every `wv` command except `env` first checks whether the caller
+  is due an `agent.seen`: a lease of theirs has under half the TTL left, or
+  they are an agent that owns a waiting item and has written nothing for half
+  a TTL. Inside that half-TTL window calls append nothing, however many.
+- **Live.** An agent is live at a moment if it wrote any event within one TTL
+  before it. The log is the only evidence; nothing asks the process table.
+- **Wake (D6).** An item's wake time is the latest moment a fact it was
+  already waiting on became true. If nobody has taken or released the item
+  since, and its owner is an agent that was live at the wake time, the item is
+  *doing* for that owner, on a lease that runs one TTL from the wake time and
+  is renewed like any other. Otherwise it is ready. No event records a wake.
+  A wait added on a fact that was already true never held the item up, so it
+  does not wake anything. A person is never woken into a lease.
+
+Two readers with different TTLs can disagree about a woken lease, because it
+has no event to carry an expiry. A taken lease does not have this problem: its
+`expires` is absolute.
 
 `wv register --triage` writes its `item.add` and the triage `item.wait` as one
 batch under `docs/EVENTS.md` §5.5 framing: the triage fact carries the item's
@@ -143,19 +181,38 @@ rejected, `6` store error. A nonzero exit wrote nothing.
 
 ```
 wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent]
-                      [--triage] [--ns repo] [--workstream name]
+                      [--triage] [--take] [--ns repo] [--workstream name]
 wv wait <item> <fact> [--ask "<question>"]
 wv done <item>
 wv cancel <item>
 wv assert <fact> [--for-user]
+wv take <item> [--ttl duration]
+wv release <item>
+wv next [--peek] [--ns repo] [--workstream name]
+wv adopt <old-session-id>
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
 ```
 
-- `register` takes no lease. The owner defaults to the registrant, so work
-  deferred "until approval" comes back to whoever deferred it; `--for` names
-  someone else. A bare item with no waits is ready.
+- `register` takes no lease unless `--take`, which cannot be combined with
+  `--wait`, `--triage` or `--for`. The owner defaults to the registrant, so
+  work deferred "until approval" comes back to whoever deferred it; `--for`
+  names someone else. A bare item with no waits is ready.
+- `take` is refused (`5`) on a closed item, a waiting item, or one another
+  actor is doing. Taking an item you already hold replaces the lease.
+- `release` is for the holder; a person may release anyone's lease, which is
+  how the operator routes work. Releasing an item nobody is doing writes
+  nothing.
+- `next` takes the first ready item whose repo and workstream both equal the
+  caller's (an item with no workstream matches a caller with none). Items the
+  caller last owned come first, then log order. With nothing to take it exits
+  `0` with empty stdout (`null` under `--json`). `--peek` takes nothing.
+- `adopt` takes a session id (`claude:` is assumed) or a full actor name, and
+  prints the adopted items with their open asks. Adopting an agent that owns
+  nothing writes nothing.
+- Subagents share their parent's session id, so `wv` cannot tell them apart;
+  that they never take leases is a rule for the agent, not a check.
 - `done` and `assert` print what they asserted and which items they woke.
 - An item cannot `--make` a `user:` or `time:` fact.
 - Asserting a fact that is already true, repeating a wait, and repeating a mark
@@ -167,4 +224,5 @@ else `actor=` in `<store>/config`, else `user:<handle>`. The handle is
 before the configured actor so that an operator's config does not relabel every
 session on the machine as the operator. The repo is `--ns`, else `$WEAVE_NS`,
 else weft's namespace resolution for the directory. `wv env` prints all of it
-and the rule that chose each.
+and the rule that chose each. The caller's workstream is `--workstream`, else
+`$WEAVE_WORKSTREAM`; `wv` never asks another tool for it.
