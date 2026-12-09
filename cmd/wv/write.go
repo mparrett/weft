@@ -106,7 +106,7 @@ func cmdRegister(e *env, args []string) int {
 		err = add.Seal()
 	}
 	if err != nil {
-		return fail(e, exitStore, *asJSON, err)
+		return fail(e, codeFor(err), *asJSON, err)
 	}
 	if err := s.Append(events...); err != nil {
 		return fail(e, exitStore, *asJSON, err)
@@ -115,16 +115,18 @@ func cmdRegister(e *env, args []string) int {
 	// Committed. From here nothing may change the exit code (BUILD.md §5): a
 	// caller that reads a failure retries, and a retried register is a second
 	// item.
-	st := weave.New()
+	//
+	// The confirmation is rendered from the whole log, because a wait on a fact
+	// that is already true is met and the new events alone cannot know that.
+	// Only if that read fails does it fall back to the events just written.
+	st, width := weave.New(), 64
 	for _, ev := range events {
 		_ = st.Apply(ev)
 	}
-	it := st.Items[add.ID()]
-	width := 64
-	if all, err := foldState(s.Fold); err == nil {
-		width = idWidth(all)
+	if all, err := foldState(s.Fold); err == nil && all.Items[add.ID()] != nil {
+		st, width = all, idWidth(all)
 	}
-	printItem(e, st, it, width, *asJSON)
+	printItem(e, st, st.Items[add.ID()], width, *asJSON)
 	return exitOK
 }
 
@@ -143,8 +145,15 @@ func triageBatch(add event.Event, dir, by string, at time.Time) ([]event.Event, 
 	if err := event.InTx(add, tx, 0); err != nil {
 		return nil, err
 	}
-	handle, _ := resolveHandle(dir)
+	handle, src := resolveHandle(dir)
 	fact := fmt.Sprintf("user:%s:triage-%s", handle, add.ID()[:8])
+	// The handle comes from the environment, not from a flag, so nothing has
+	// validated it yet. A handle with a space makes a fact `wv assert` refuses
+	// to name, and one with a colon parses as someone else's: either way the
+	// item would wait on a fact its operator cannot assert.
+	if err := weave.ValidateFact(fact); err != nil || strings.Contains(handle, ":") {
+		return nil, reject("handle %q (from %s) cannot name a user: fact: it must have no whitespace and no colon", handle, src)
+	}
 	wait := weave.ItemWait(add.ID(), weave.Wait{Fact: fact, Ask: "what is this?"}, by, at)
 	if err := event.InTx(wait, tx, 1); err != nil {
 		return nil, err

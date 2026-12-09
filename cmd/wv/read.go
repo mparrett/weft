@@ -25,11 +25,13 @@ func states(st *weave.State, now time.Time) map[string]string {
 	return out
 }
 
-// woken returns the items a write released: waiting before, not waiting after.
+// woken returns the items a write released: waiting before, ready after. An
+// item that left waiting by being marked was closed, not released, and a
+// caller picking up work from this list must never be handed it.
 func woken(st *weave.State, before map[string]string, now time.Time) []*weave.Item {
 	var out []*weave.Item
 	for _, it := range st.Ordered() {
-		if before[it.ID] == weave.StateWaiting && st.StateOf(it, now) != weave.StateWaiting {
+		if before[it.ID] == weave.StateWaiting && st.StateOf(it, now) == weave.StateReady {
 			out = append(out, it)
 		}
 	}

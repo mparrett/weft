@@ -486,6 +486,48 @@ func TestActorResolution(t *testing.T) {
 	}
 }
 
+// A closed item was not released: done or cancel on an item with an unmet wait
+// must not list that item among the ones it woke.
+func TestMarkingAWaitingItemDoesNotWakeIt(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	for _, verb := range []string{"cancel", "done"} {
+		id := r.id("ship "+verb, "--wait", "user:alex:go")
+		if out := r.ok(verb, id); strings.Contains(out, "woke") {
+			t.Errorf("%s reported the item it closed as woken:\n%s", verb, out)
+		}
+	}
+}
+
+// The register confirmation has to agree with show: a wait on a fact that is
+// already true is met.
+func TestRegisterConfirmationSeesSettledFacts(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.ok("assert", "ci:green")
+	var it itemJSON
+	if err := json.Unmarshal([]byte(r.ok("register", "deploy", "--wait", "ci:green", "--json")), &it); err != nil {
+		t.Fatal(err)
+	}
+	if it.State != "ready" || !it.Waits[0].Met {
+		t.Errorf("register reported state %s, wait met %v; want ready, true", it.State, it.Waits[0].Met)
+	}
+}
+
+func TestTriageRefusesAHandleThatCannotNameAFact(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	for _, h := range []string{"Alex Smith", "corp:alex"} {
+		t.Setenv("WEAVE_HANDLE", h)
+		if code, _, _ := r.run("register", "x", "--triage"); code != exitRejected {
+			t.Errorf("handle %q: exit %d, want %d", h, code, exitRejected)
+		}
+	}
+	if len(logBytes(t, dir)) != 0 {
+		t.Error("a refused triage register wrote to the log")
+	}
+}
+
 func lastEvent(t *testing.T, dir string) event.Event {
 	t.Helper()
 	lines := bytes.Split(bytes.TrimSuffix(logBytes(t, dir), []byte("\n")), []byte("\n"))
