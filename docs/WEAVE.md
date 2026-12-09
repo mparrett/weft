@@ -99,7 +99,7 @@ expected failure in use; `wv orphans` is the guard.
 | D6 affinity: a woken item goes to its live last owner | built |
 | D7 `wv adopt` (the session-start hook that suggests it is not part of this repo) | built |
 | D12 `wv next`, scoped to repo and workstream | built |
-| D3 `wv register` (the agent snippet is not written yet) | partly |
+| D3 `wv register`; `wv help agent` prints the agent snippet (`docs/WEAVE-AGENT.md`) | built |
 | D5 `wv waiting`: a user's unmet facts, ranked | built |
 | D10 `mine`, `who`, `orphans`; producers derived | built |
 | D11 GitHub adapter: `merged`, `closed`, `approved`, `ci-green` | built |
@@ -259,6 +259,7 @@ wv board [--json] [-o file] [--since duration]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
+wv help agent
 ```
 
 - `register` takes no lease unless `--take`, which cannot be combined with

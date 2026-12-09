@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -57,6 +58,12 @@ type env struct {
 
 var commands map[string]command
 
+// agentDoc lives beside the code because go:embed cannot reach out of the
+// package directory and refuses symlinks; docs/WEAVE-AGENT.md links here.
+//
+//go:embed agent.md
+var agentDoc string
+
 func init() {
 	commands = map[string]command{
 		"register": {"record an item: something that needs doing", cmdRegister},
@@ -96,6 +103,12 @@ func runAt(now func() time.Time, args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
+		// `wv help agent` prints the onboarding snippet (docs/WEAVE-AGENT.md),
+		// which is embedded so it cannot drift from the binary that prints it.
+		if len(args) > 1 && args[1] == "agent" {
+			fmt.Fprint(stdout, agentDoc)
+			return exitOK
+		}
 		usage(stdout)
 		return exitOK
 	case "--version":
@@ -136,7 +149,8 @@ func usage(w io.Writer) {
 	for _, name := range names {
 		fmt.Fprintf(w, "  %-9s %s\n", name, commands[name].summary)
 	}
-	fmt.Fprintf(w, "\ndocs: docs/WEAVE.md\n")
+	fmt.Fprintf(w, "\nwv help agent   orientation for an agent, ready to paste into CLAUDE.md\n")
+	fmt.Fprintf(w, "docs: docs/WEAVE.md\n")
 }
 
 // parseFlags is weft's flag dance: flags may follow positionals, a help flag
