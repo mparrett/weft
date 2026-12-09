@@ -199,6 +199,44 @@ func TestBoardDeadColumn(t *testing.T) {
 	}
 }
 
+// Times the page compares are fixed-width, so comparing them as strings is
+// comparing them as times, whole seconds included.
+func TestBoardTimesSortAsStrings(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.id("a", "--wait", "time:2026-03-01T12:00:30Z", "--wait", "f:one")
+	r.now = func() time.Time { return t0.Add(30*time.Second + 400*time.Millisecond) }
+	r.as("user:alex")
+	r.ok("assert", "f:one")
+	r.now = func() time.Time { return t0.Add(time.Minute) }
+	b := r.board()
+	if len(b.Settled) != 2 || b.Settled[0].Fact != "f:one" || b.Settled[1].By != "clock" {
+		t.Fatalf("settled, newest first: %+v", b.Settled)
+	}
+	for _, at := range []string{b.At, b.Since, b.Settled[0].At, b.Settled[1].At} {
+		if len(at) != len("2026-03-01T12:00:30.000000000Z") {
+			t.Errorf("%q is not fixed-width", at)
+		}
+	}
+}
+
+// An agent holding a live lease is live, however long ago it last wrote.
+func TestBoardLeaseHolderIsLive(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("long job")
+	r.ok("take", id, "--ttl", "4h")
+	r.as("user:alex")
+	r.at(2 * time.Hour)
+	b := r.board()
+	if len(b.Doing) != 1 || len(b.Agents) != 1 {
+		t.Fatalf("doing %+v, agents %+v", b.Doing, b.Agents)
+	}
+	if a := b.Agents[0]; a.ID != "claude:s1" || a.Live == nil || !*a.Live || a.Doing != 1 {
+		t.Errorf("the holder of a live lease is shown as not live: %+v", a)
+	}
+}
+
 // The window bounds done and settled; everything open is always there.
 func TestBoardSinceWindow(t *testing.T) {
 	scratch(t)
@@ -249,7 +287,7 @@ func TestBoardIsDeterministicAndReadOnly(t *testing.T) {
 		t.Error("reading the board wrote to the log")
 	}
 	b := decode[boardJSON](t, first)
-	if b.Version != boardVersion || b.At != "2026-03-01T12:10:00Z" {
+	if b.Version != boardVersion || b.At != "2026-03-01T12:10:00.000000000Z" {
 		t.Errorf("version %d, at %s", b.Version, b.At)
 	}
 	golden(t, "board.json.golden", first)

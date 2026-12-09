@@ -142,11 +142,7 @@ func factToJSON(name string, f *weave.Fact) factJSON {
 	if f == nil {
 		return factJSON{Fact: name}
 	}
-	out := factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item, Adapter: f.Adapter}
-	if f.Adapter != "" {
-		out.By, out.SeenBy = adapterPrefix+f.Adapter, f.By
-	}
-	return out
+	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item, Adapter: f.Adapter}
 }
 
 // settledJSON is factToJSON for any met fact, including one the clock made
@@ -157,6 +153,12 @@ func settledJSON(st *weave.State, name string, now time.Time) *factJSON {
 	}
 	if f := st.Facts[name]; f != nil {
 		out := factToJSON(name, f)
+		// Only here and on the board is an observed fact "by" its adapter.
+		// factToJSON keeps the recording actor, which is what who/assert/makes
+		// have always printed and what their consumers read as an actor id.
+		if f.Adapter != "" {
+			out.By, out.SeenBy = adapterPrefix+f.Adapter, f.By
+		}
 		return &out
 	}
 	n := weave.ParseFact(name)

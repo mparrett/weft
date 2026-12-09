@@ -352,7 +352,9 @@ field added does not.
 
 An `item` is the object `wv ls --json` prints. Each of its `waits` carries
 `met`, and a met wait carries `settled`: how the fact became true, with the
-same `by`, `source`, `for_user` and `seen_by` as below. A page never has to
+same `by`, `source`, `for_user` and `seen_by` as below. (An item's `makes`,
+like `wv who --json`, keeps the recording actor in `by` and names the adapter
+in `adapter`.) A page never has to
 look a fact up in `settled[]` to draw a car's progress.
 
 - **`columns`** are the unmet facts some open item waits on, in the order they
@@ -371,9 +373,12 @@ look a fact up in `settled[]` to draw a car's progress.
 - **`done`** is the items marked done or cancelled inside the window, newest
   first. **`settled`** is the facts that became true inside it, newest first,
   including `time:` facts the clock passed. The window is the last 24 hours by
-  the reader's clock; `--since <duration>` changes it. `settled[].at` and
-  `columns[].since` keep the log's sub-second precision, so a page that
-  replays what settled after the previous snapshot's `at` never sees a tie.
+  the reader's clock; `--since <duration>` changes it.
+- **Times.** `at`, `since`, `settled[].at`, `columns[].since` and
+  `agents[].last_seen` are UTC with a nine-digit fraction, always. They keep
+  the log's precision and compare correctly as strings, so a page can replay
+  what settled after the previous snapshot's `at` without parsing a date. The
+  times inside an `item` are the second-precision ones `wv ls --json` prints.
 - **`settled[].by`** is who made the fact true, and always equals some
   `agents[].id`. For an observed fact it is `adapter:<name>` (`adapter:gh`),
   and `seen_by` is the actor that happened to be reading. For a `time:` fact
@@ -384,7 +389,8 @@ look a fact up in `settled[]` to draw a car's progress.
   was relayed for. `kind` says which are sessions (`agent`), people (`user`),
   an adapter, or the clock; they sort in that order, then by id. `live` is
   whether the actor wrote within the longest `ttl` among its open items (30
-  minutes if it has none), and is absent, with `last_seen`, for the adapter
+  minutes if it has none) or holds a live lease, and is absent, with
+  `last_seen`, for the adapter
   and the clock. The counts are of the open items it holds, by state.
 - Item ids, fact names and agent ids are stable across snapshots. Two
   snapshots of one log at one instant are byte-identical, whoever reads them:

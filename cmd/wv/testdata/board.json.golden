@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "at": "2026-03-01T12:10:00Z",
-  "since": "2026-02-28T12:10:00Z",
+  "at": "2026-03-01T12:10:00.000000000Z",
+  "since": "2026-02-28T12:10:00.000000000Z",
   "columns": [
     {
       "fact": "time:2026-03-02T00:00:00Z",
-      "since": "2026-03-01T12:00:05Z",
+      "since": "2026-03-01T12:00:05.000000000Z",
       "waiters": 1,
       "releases": 1,
       "orphan": false,
@@ -19,7 +19,7 @@
     },
     {
       "fact": "user:alex:triage-1520b30d",
-      "since": "2026-03-01T12:00:08Z",
+      "since": "2026-03-01T12:00:08.000000000Z",
       "waiters": 1,
       "releases": 1,
       "orphan": false,
@@ -173,14 +173,14 @@
   "settled": [
     {
       "fact": "pr:acme/api#212:fixes-pushed",
-      "at": "2026-03-01T12:00:21Z",
+      "at": "2026-03-01T12:00:21.000000000Z",
       "by": "claude:s1",
       "source": "asserted",
       "item": "60ba0f9dcc89d3d033823fbb5cf09a953a23d6ac4088668321801eb005a9b141"
     },
     {
       "fact": "user:alex:approve-push",
-      "at": "2026-03-01T12:00:19Z",
+      "at": "2026-03-01T12:00:19.000000000Z",
       "by": "claude:s1",
       "source": "inferred",
       "for_user": "alex"
@@ -190,7 +190,7 @@
     {
       "id": "claude:s1",
       "kind": "agent",
-      "last_seen": "2026-03-01T12:00:21Z",
+      "last_seen": "2026-03-01T12:00:21.000000000Z",
       "live": true,
       "doing": 1,
       "ready": 0,

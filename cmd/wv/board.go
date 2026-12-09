@@ -91,7 +91,11 @@ type boardAgent struct {
 // precise renders a time the page orders by. Second precision is not enough:
 // the page replays settled facts newer than the previous snapshot's `at`, and
 // two things in one second would compare equal.
-func precise(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+//
+// The fraction is fixed-width. RFC3339Nano trims trailing zeros, and then the
+// strings stop sorting chronologically ("…:21Z" above "…:21.5Z"), which is
+// exactly the comparison a page makes.
+func precise(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
 func agentKind(id string) string {
 	switch {
@@ -171,6 +175,7 @@ func buildBoard(st *weave.State, now time.Time, since time.Duration) boardJSON {
 	var bayOrder []string
 	longest := map[string]time.Duration{} // per owner, for liveness
 	var done []*weave.Item
+	leased := map[string]bool{} // holders of a live lease
 	for _, it := range st.Ordered() {
 		if it.Mark != "" {
 			if !it.MarkAt.Before(from) {
@@ -211,6 +216,7 @@ func buildBoard(st *weave.State, now time.Time, since time.Duration) boardJSON {
 				bayOrder = append(bayOrder, holder)
 			}
 			bay.Items = append(bay.Items, toJSON(st, it, now))
+			leased[holder] = true
 			if a != nil {
 				a.Doing++
 			}
@@ -287,7 +293,11 @@ func buildBoard(st *weave.State, now time.Time, since time.Duration) boardJSON {
 		if window == 0 {
 			window = weave.DefaultTTL
 		}
-		live := st.LiveAt(id, now, window)
+		// A live lease is liveness too. A long --ttl lease is renewed only near
+		// its end, so its holder can be silent for longer than the window while
+		// LeaseOf still says it is doing the work; the board must not show an
+		// occupied bay under a dead agent.
+		live := leased[id] || st.LiveAt(id, now, window)
 		a.Live = &live
 		if last, ok := st.LastSeen(id, now); ok {
 			a.LastSeen = precise(last)
