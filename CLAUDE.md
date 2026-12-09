@@ -182,6 +182,16 @@ A second binary, `cmd/wv`, lives here: items that wait on facts
   its length from the `ttl` its `item.add` recorded, not from `$WEAVE_TTL`;
   `env.ttl` only ever reaches the log. Two readers of one log disagreeing on
   state is the failure, and `TestReadersWithDifferentTTLsAgree` pins it.
+- **The GitHub adapter diffs before it writes, and its look times are not in
+  the log** (`cmd/wv/github.go`). A look that repeats the last observation
+  appends nothing; "when did we last look" lives in `observe-cache.json`,
+  which must stay deletable. Writing every look is the same mistake as an
+  import that re-emits: correct in every query, and a log that grows on every
+  read. `TestUnchangedUpstreamAppendsNothing` pins it.
+- **A failed `gh` never fails a read**, and counts as a look. Only
+  `wv observe` turns it into exit 7.
+- **Tests never reach GitHub**: `scratch` sets `WEAVE_OBSERVE_EVERY=off`, and
+  adapter tests swap `ghRun` for a stub with `withGH`.
 - **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
   Splicing a title or an ask into the command line is shell injection by
   whoever registers an item.

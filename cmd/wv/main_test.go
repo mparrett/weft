@@ -31,6 +31,9 @@ func scratch(t *testing.T) string {
 	t.Setenv("WEAVE_NS", "acme/api")
 	t.Setenv("WEAVE_WORKSTREAM", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	// No test reaches GitHub by accident: the adapter tests turn looking back
+	// on with a stubbed gh.
+	t.Setenv("WEAVE_OBSERVE_EVERY", "off")
 	return dir
 }
 

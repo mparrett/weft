@@ -93,7 +93,7 @@ expected failure in use; `wv orphans` is the guard.
 |---|---|
 | D1 model and derived state | built |
 | D4 done asserts; `wv assert`; `--for-user` | built |
-| D8 name grammar (parsed; nothing checks upstream yet) | built |
+| D8 name grammar, version pins | built |
 | D9 own log, shared packages | built |
 | D2 leases: take, release, renewal on any call, expiry on read | built |
 | D6 affinity: a woken item goes to its live last owner | built |
@@ -101,8 +101,8 @@ expected failure in use; `wv orphans` is the guard.
 | D12 `wv next`, scoped to repo and workstream | built |
 | D3 `wv register` (the agent snippet is not written yet) | partly |
 | D5 `wv waiting`: a user's unmet facts, ranked | built |
-| D10 `mine`, `who`, `orphans`; producers derived (no adapter yet, so a world fact with no maker is an orphan) | built |
-| D11 GitHub adapter | not yet |
+| D10 `mine`, `who`, `orphans`; producers derived | built |
+| D11 GitHub adapter: `merged`, `closed`, `approved`, `ci-green` | built |
 | D13 board | not yet |
 
 ## 3. Storage and events
@@ -119,6 +119,7 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 | `item.done` | `item` | Marks the item done and settles every fact in its `makes`. |
 | `item.cancel` | `item` | Marks the item cancelled. Settles nothing. |
 | `fact.assert` | `fact`, optional `for_user` | Settles the fact. With `for_user`, `source` is `inferred` and the fact is shown as relayed. |
+| `fact.observe` | `fact`, `adapter`, `met`, `dead`, `detail` | Records what an adapter last saw. `met: true` settles the fact; anything else is a dated note. |
 | `lease.take` | `item`, `holder`, `expires` | Records a lease and makes the holder the item's owner. |
 | `lease.release` | `item` | Ends the lease. The owner stays. |
 | `agent.seen` | `expires` | The actor was here: every lease of theirs that was live at `at` now runs to `expires`. |
@@ -182,11 +183,58 @@ batch under `docs/EVENTS.md` §5.5 framing: the triage fact carries the item's
 id, which is the hash of the `item.add`, so the wait cannot ride inside it, and
 a write torn between the two would leave an untriaged item ready to be taken.
 
+### 3.2 The GitHub adapter
+
+A fact named `<ref>[@version]:<predicate>` is the adapter's when the ref is
+`gh:owner/repo#N` or `pr:owner/repo#N` (either scheme, for an issue or a pull
+request) and the predicate is one of:
+
+| Predicate | True when | Dead when |
+|---|---|---|
+| `merged` | the pull request is merged | it closed without merging |
+| `closed` | the issue or pull request is closed or merged | — |
+| `approved` | the review decision is approved; where the repo requires no reviews and GitHub reports no decision, someone's latest review approves and nobody's requests changes | it closed without merging |
+| `ci-green` | every reported check has finished and passed, and there is at least one | it closed without merging, with no checks |
+
+Any other predicate under such a ref is a plain fact that someone asserts.
+
+- **Version.** `@version` is a prefix of the pull request's head commit. If the
+  head no longer starts with it, the fact is *dead*: it is about a commit that
+  is no longer the pull request, and whoever waits on it wants a new fact for
+  the new head. This is what turns a review loop into fresh facts instead of a
+  cycle (D8).
+- **Lazy.** Before any command except `env`, `wv` looks at the adapter's facts
+  that some open item is waiting on and that were last looked at more than
+  five minutes ago (`$WEAVE_OBSERVE_EVERY`: a duration, or `off`). A settled
+  fact is nobody's wait and is never looked at again. `wv observe` looks now.
+- **One call per issue or pull request**, however many of its facts are waited
+  on. `merged` and `closed` alone use the issues endpoint; a version,
+  `approved` or `ci-green` uses `gh pr view`.
+- **The log grows only when upstream changes.** A look that says what the last
+  one said appends nothing. When each fact was last looked at is kept in
+  `<store>/observe-cache.json`, which is a cache: deleting it costs one look
+  per fact.
+- **Sticky.** A fact observed true stays true; an approval later dismissed does
+  not take it back. A later look is never taken, so there is nothing to record.
+- **Never an error on a read.** If `gh` is missing, logged out or refused, the
+  facts stay "not yet", one line on stderr says they were not checked, and the
+  failure counts as a look so the next read does not spawn `gh` again. Each
+  `gh` call has eight seconds, and ahead of a command the first failure ends
+  the pass. Only `wv observe` tries every one and reports a failure as an exit
+  code (`7`); observations of the pull requests it did reach are still
+  written, so `7` is the one nonzero exit that may have written something.
+- **Facts only.** The adapter writes `fact.observe` and nothing else. It never
+  creates, takes or closes an item.
+
+A dead fact is listed by `wv orphans` unless an open item still makes it, with
+what the adapter saw.
+
 ## 4. CLI
 
 Flags may follow positionals. Reads take `--json`. Exit codes are weft's
 (`docs/BUILD.md` §5): `1` usage, `2` not found, `4` ambiguous id prefix, `5`
-rejected, `6` store error. A nonzero exit wrote nothing.
+rejected, `6` store error, `7` `gh` could not be asked (`wv observe` only;
+§3.2). A nonzero exit wrote nothing.
 
 ```
 wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent]
@@ -203,6 +251,7 @@ wv mine
 wv waiting [--on handle]
 wv who <fact>
 wv orphans
+wv observe
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -236,7 +285,8 @@ wv env
 - `who <fact>` prints who can make the fact true and who is waiting on it. The
   producers are derived at read time, in this order: the holder of each open
   item that makes the fact (whoever is doing it, else its last owner); the
-  user, for a `user:` fact; an adapter; the clock, for a `time:` fact. For a
+  user, for a `user:` fact; the adapter, for a fact it watches (§3.2), with
+  what it last saw and when; the clock, for a `time:` fact. For a
   fact that is already true it prints how it became true. A fact nothing has
   mentioned is not an error.
 - `orphans` lists the unmet, waited-on facts with no producer at all. It is

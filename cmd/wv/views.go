@@ -35,6 +35,28 @@ type pendingJSON struct {
 	Since     string         `json:"since,omitempty"`
 	Producers []producerJSON `json:"producers"`
 	Waiters   []waiterJSON   `json:"waiters"`
+	Observed  *observedJSON  `json:"observed,omitempty"`
+}
+
+// observedJSON is the last look an adapter took at an unmet fact.
+type observedJSON struct {
+	Adapter string `json:"adapter"`
+	At      string `json:"at"`
+	Detail  string `json:"detail"`
+	Dead    bool   `json:"dead,omitempty"`
+}
+
+// observedNote renders the last look with its age: stale upstream data shown
+// as current is worse than none.
+func observedNote(o *weave.Observation) string {
+	if o == nil {
+		return ""
+	}
+	note := fmt.Sprintf("%s adapter last saw: %s, at %s", o.Adapter, o.Detail, stamp(o.At))
+	if o.Dead {
+		note += " — this can no longer come true as named"
+	}
+	return note
 }
 
 func producersJSON(st *weave.State, fact string, now time.Time) []producerJSON {
@@ -54,6 +76,9 @@ func pendingToJSON(st *weave.State, p *weave.Pending, now time.Time) pendingJSON
 	if !p.Since.IsZero() {
 		out.Since = stamp(p.Since)
 	}
+	if o := p.Observed; o != nil {
+		out.Observed = &observedJSON{Adapter: o.Adapter, At: stamp(o.At), Detail: o.Detail, Dead: o.Dead}
+	}
 	for _, it := range p.Waiters {
 		out.Waiters = append(out.Waiters, waiterJSON{
 			Item: toJSON(st, it, now), Holder: st.Holder(it, now),
@@ -66,6 +91,9 @@ func pendingToJSON(st *weave.State, p *weave.Pending, now time.Time) pendingJSON
 // printWaiters lists the items waiting on a fact: who holds each one's
 // context, and what they asked.
 func printWaiters(e *env, st *weave.State, p *weave.Pending, width int, now time.Time) {
+	if note := observedNote(p.Observed); note != "" {
+		fmt.Fprintf(e.stdout, "    %s\n", note)
+	}
 	for _, it := range p.Waiters {
 		also := ""
 		if n := len(st.Unmet(it, now)); n > 1 {
@@ -254,6 +282,9 @@ func cmdWho(e *env, args []string) int {
 		fmt.Fprintln(e.stdout, "    nobody: no open item makes it, it is no user's, and no adapter watches it")
 	}
 	if len(p.Waiters) == 0 {
+		if note := observedNote(p.Observed); note != "" {
+			fmt.Fprintf(e.stdout, "  %s\n", note)
+		}
 		fmt.Fprintln(e.stdout, "  nothing is waiting on it")
 		return exitOK
 	}

@@ -64,6 +64,8 @@ type Pending struct {
 	Releases int
 	// Since is when the oldest of those waits was added.
 	Since time.Time
+	// Observed is the last thing an adapter saw of the fact, nil if none looked.
+	Observed *Observation
 }
 
 // Ask returns the question an item recorded for a fact, "" if none.
@@ -89,7 +91,7 @@ func (s *State) PendingFacts(now time.Time) []*Pending {
 		for _, w := range unmet {
 			p := byFact[w.Fact]
 			if p == nil {
-				p = &Pending{Fact: w.Fact, Since: w.At}
+				p = &Pending{Fact: w.Fact, Since: w.At, Observed: s.Observed[w.Fact]}
 				byFact[w.Fact] = p
 				out = append(out, p)
 			}
@@ -112,7 +114,7 @@ func (s *State) PendingFact(fact string, now time.Time) *Pending {
 			return p
 		}
 	}
-	return &Pending{Fact: fact}
+	return &Pending{Fact: fact, Observed: s.Observed[fact]}
 }
 
 // WaitingOn returns the pending facts that are a user's to assert, ranked by
@@ -139,10 +141,14 @@ func (s *State) WaitingOn(handle string, now time.Time) []*Pending {
 // them, they are no user's, no adapter watches them, and they are not the
 // clock's. This is the guard against fact-name drift — a waiter that spelled
 // its fact one way and a maker that spelled it another both look fine alone.
+//
+// A fact an adapter has seen go dead is an orphan too, unless an open item
+// still makes it: the adapter is watching, but for something that cannot
+// happen.
 func (s *State) Orphans(now time.Time) []*Pending {
 	var out []*Pending
 	for _, p := range s.PendingFacts(now) {
-		if len(s.Producers(p.Fact, now)) == 0 {
+		if len(s.Producers(p.Fact, now)) == 0 || (p.Observed != nil && p.Observed.Dead && len(s.Makers(p.Fact)) == 0) {
 			out = append(out, p)
 		}
 	}

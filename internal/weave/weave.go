@@ -22,6 +22,8 @@ const (
 	KindItemDone   = "item.done"
 	KindItemCancel = "item.cancel"
 	KindFactAssert = "fact.assert"
+	// KindFactObserve records what an adapter saw of a fact (D11).
+	KindFactObserve = "fact.observe"
 )
 
 // Item states. None is stored: each is derived from the log and the clock at
@@ -90,6 +92,24 @@ type Fact struct {
 	ForUser string
 	// Item is the item whose completion asserted the fact, "" for `wv assert`.
 	Item string
+	// Adapter is the adapter that observed the fact true, "" if a person or an
+	// item settled it. By is then whoever happened to be reading.
+	Adapter string
+}
+
+// Observation is the last thing an adapter saw of a fact: a dated cache of
+// what upstream said, never authority over anything but the fact it names.
+type Observation struct {
+	Fact    string
+	Adapter string
+	Met     bool
+	// Dead means the fact can no longer come true as named: the pull request
+	// closed unmerged, or its head moved past the pinned version. Its waiters
+	// are waiting on nothing, which is what `wv orphans` is for.
+	Dead   bool
+	Detail string
+	At     time.Time
+	By     string
 }
 
 // State is the fold of a weave log.
@@ -100,6 +120,8 @@ type State struct {
 	// caller; nil means no adapters, and then a world fact with no maker is an
 	// orphan.
 	Adapter func(FactName) string
+	// Observed is the latest observation of each fact an adapter has checked.
+	Observed map[string]*Observation
 
 	order    []string
 	seen     map[string][]time.Time
@@ -110,7 +132,7 @@ type State struct {
 // New returns an empty state.
 func New() *State {
 	return &State{
-		Items: map[string]*Item{}, Facts: map[string]*Fact{},
+		Items: map[string]*Item{}, Facts: map[string]*Fact{}, Observed: map[string]*Observation{},
 		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{},
 	}
 }
@@ -193,6 +215,22 @@ func (s *State) Apply(e event.Event) error {
 			Name: e.Str("fact"), At: at, By: e.Str("by"),
 			Source: e.Str("source"), ForUser: e.Str("for_user"),
 		})
+	case KindFactObserve:
+		o := &Observation{
+			Fact: e.Str("fact"), Adapter: e.Str("adapter"), Detail: e.Str("detail"),
+			At: at, By: e.Str("by"),
+		}
+		o.Met, _ = e["met"].(bool)
+		o.Dead, _ = e["dead"].(bool)
+		if o.Fact == "" {
+			return nil
+		}
+		// The last observation wins as the cache; the fact itself is sticky,
+		// so a later "not met" never takes back an earlier "met".
+		s.Observed[o.Fact] = o
+		if o.Met {
+			s.settle(&Fact{Name: o.Fact, At: at, By: o.By, Source: e.Str("source"), Adapter: o.Adapter})
+		}
 	default:
 		s.applyLease(e, at)
 	}
@@ -388,6 +426,18 @@ func ItemWait(item string, w Wait, actor string, at time.Time) event.Event {
 func ItemMark(kind, item, actor string, at time.Time) event.Event {
 	e := event.New(kind, actor, event.SourceAsserted, at)
 	e["item"] = item
+	return e
+}
+
+// FactObserve builds an unsealed fact.observe: what an adapter saw, and when.
+// Only a met observation settles the fact; the rest is a dated note.
+func FactObserve(fact, adapter string, met, dead bool, detail, actor string, at time.Time) event.Event {
+	e := event.New(KindFactObserve, actor, event.SourceObserved, at)
+	e["fact"] = fact
+	e["adapter"] = adapter
+	e["met"] = met
+	e["dead"] = dead
+	e["detail"] = detail
 	return e
 }
 
