@@ -111,6 +111,10 @@ func TestSnippetFlagsAllExist(t *testing.T) {
 func TestEverySnippetCommandRuns(t *testing.T) {
 	scratch(t)
 	r := newRunner(t)
+	// The snippet waits on a GitHub fact and runs `wv observe`, which looks
+	// whatever the freshness setting says. Stubbed, or this test asks the real
+	// GitHub about a repo that is only an example.
+	g := withGH(t, map[string]string{"api repos/acme/api/issues/212": prStillUp})
 	fence := regexp.MustCompile("(?s)```\n(.*?)```")
 	var ran int
 	for _, block := range fence.FindAllStringSubmatch(agentDoc, -1) {
@@ -126,10 +130,13 @@ func TestEverySnippetCommandRuns(t *testing.T) {
 			}
 			args := snippetArgs(t, strings.TrimPrefix(line, "wv "))
 			ran++
-			if code, _, stderr := r.run(args...); code == exitUsage || code == exitStore {
+			if code, _, stderr := r.run(args...); code == exitUsage || code == exitStore || code == exitExternal {
 				t.Errorf("snippet line %q: exit %d\n%s", line, code, stderr)
 			}
 		}
+	}
+	if len(g.calls) == 0 {
+		t.Error("the snippet's GitHub example never reached the stub, so the stub proves nothing")
 	}
 	if ran < 25 {
 		t.Errorf("only %d snippet commands were run; the parser probably missed a block", ran)
