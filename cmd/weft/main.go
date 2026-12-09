@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"time"
 )
 
 // Exit codes are a stable part of the CLI contract — agents branch on them, and
@@ -49,6 +50,16 @@ type env struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
+	// now pins the clock for a test; nil means the wall clock. Only add reads
+	// it so far, since only add has a test that needs one instant twice.
+	now func() time.Time
+}
+
+func (e *env) clock() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
 }
 
 var commands map[string]command

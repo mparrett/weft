@@ -318,8 +318,42 @@ func (s *Store) Mutate(fn func(fold func(func(event.Event) error) error) ([]even
 // events). The after-rev is computed from the bytes written rather than from a
 // fresh read, so reporting it cannot fail a write that landed (BUILD.md §5).
 func (s *Store) MutateRev(fn func(fold func(func(event.Event) error) error, rev string) ([]event.Event, error)) (string, error) {
+	return s.mutate(func(data []byte, rev string) ([]event.Event, error) {
+		return fn(func(apply func(event.Event) error) error {
+			return foldBytes(data, apply)
+		}, rev)
+	})
+}
+
+// MutateSeen is Mutate that also hands fn seen, which reports whether an id
+// already occurs anywhere in the log. It answers from the bytes held under the
+// lock without parsing them, so a writer that skips the fold (node.add,
+// EVENTS.md §6) can still keep its id fresh, and a corrupt line cannot fail it.
+//
+// A match in any field counts, not just "id": a ref.add names its node by the
+// node's id, so an id appearing there is taken too. A false match only moves
+// the writer's timestamp and never loses a write, so erring towards "seen" is
+// always safe; narrowing the match to the id field is the unsafe direction.
+func (s *Store) MutateSeen(fn func(fold func(func(event.Event) error) error, seen func(id string) bool) ([]event.Event, error)) error {
+	_, err := s.mutate(func(data []byte, _ string) ([]event.Event, error) {
+		return fn(func(apply func(event.Event) error) error {
+			return foldBytes(data, apply)
+		}, func(id string) bool {
+			return id != "" && bytes.Contains(data, []byte(id))
+		})
+	})
+	return err
+}
+
+// mutate is the transaction behind every Mutate variant: fn gets the whole
+// log's bytes as of the lock, and the rev they fold to.
+func (s *Store) mutate(fn func(data []byte, rev string) ([]event.Event, error)) (string, error) {
 	var after string
 	err := s.withLock(func(f *os.File) error {
+		// The whole log, not its tail: MutateSeen is exact only because these
+		// bytes are everything committed. Narrowing this read to the tail
+		// would quietly turn seen into "seen recently" and let an old id
+		// collide again; TestSeenCoversTheWholeLog pins it.
 		data, err := os.ReadFile(s.path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("reading log: %w", err)
@@ -329,9 +363,7 @@ func (s *Store) MutateRev(fn func(fold func(func(event.Event) error) error, rev 
 			return err
 		}
 		before := formatRev(end, id)
-		events, err := fn(func(apply func(event.Event) error) error {
-			return foldBytes(data, apply)
-		}, before)
+		events, err := fn(data, before)
 		if err != nil {
 			return err
 		}

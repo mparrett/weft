@@ -59,6 +59,16 @@ Two things here are easy to break by accident:
   boundary** (`SPEC.md` §5). Filtering before the walk is what would let
   `ls --ready` hide a cross-namespace blocker and call a node ready when it is
   not. `cmd/weft/ls.go` computes readiness over the whole graph *then* filters.
+- **Plain `add` keeps its id fresh with a byte search, not a fold**
+  (`store.MutateSeen`, `cmd/weft/add.go`). Two adds of one title in one clock
+  reading would otherwise hash alike, and the second would vanish. `seen`
+  searches the whole log, which the transaction already holds in memory, so
+  it costs no parse and cannot fail on a corrupt log (the exit-6 rule below).
+  Two ways to break it silently: narrowing the transaction's read to the
+  tail, and narrowing the match to the `id` field. A `ref.add` names its node
+  by id, so a match **anywhere** means taken, and a false match costs only a
+  nanosecond of `at`. `TestSeenCoversTheWholeLog` and
+  `TestSeenMatchesAnyField` pin both.
 - **A batch of writes needs per-item timestamps.** A node id hashes the whole
   record and carries nothing unique to the item, so one `time.Now()` for a batch
   makes two same-titled items hash identically and the fold discards the second

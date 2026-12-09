@@ -546,7 +546,11 @@ flock(LOCK_EX) → truncate any partial record and any torn batch (§5.5) → fo
 ```
 
 **Mutations that validate nothing** (`node.add`) hold the lock for
-`append → fsync` but may skip the fold.
+`append → fsync` but may skip the fold. They may not skip §2.5, though: a
+`node.add` whose id is already in the log would be folded away as a retry, so
+the writer checks its id against the log's bytes under the lock and moves `at`
+forward by a nanosecond until it is free. That check is a byte search, not a
+fold, and an occurrence anywhere on any line counts as taken.
 
 **Reads take no lock** and apply §5.3.
 

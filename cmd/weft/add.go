@@ -109,7 +109,7 @@ func cmdAdd(e *env, args []string) int {
 	// (the cost the exit-6 fix removed), and a stale read costs at most a
 	// missed or spurious note, never the write.
 	var newRefs []string
-	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+	err = s.MutateSeen(func(fold func(func(event.Event) error) error, seen func(string) bool) ([]event.Event, error) {
 		reused = false
 		refsBound = false
 		newRefs = nil
@@ -166,7 +166,7 @@ func cmdAdd(e *env, args []string) int {
 				// dropped node.
 				// Already-carried refs append nothing, so re-runs stay
 				// byte-identical once the binding lands.
-				now := time.Now()
+				now := e.clock()
 				var events []event.Event
 				for _, ref := range refs {
 					if slices.Contains(match.Refs, ref) {
@@ -191,10 +191,23 @@ func cmdAdd(e *env, args []string) int {
 		// moment that has passed. One `now` for the whole batch is right here
 		// because these events genuinely happened at once, and refList has
 		// already made the ref.add records distinct from one another.
-		now := time.Now()
+		now := e.clock()
 		node, err := event.NodeAdd(namespace, *kind, title, by, *source, now)
 		if err != nil {
 			return nil, err
+		}
+		// Nothing in a node.add is unique to the node but its timestamp, so
+		// two adds of one title in one clock reading hash alike and the fold
+		// drops the second as a crash-retry (EVENTS.md §2.5): exit 0 and no
+		// node. seen searches the log bytes already held under the lock rather
+		// than folding them, which keeps plain add parse-free and unable to
+		// fail on a corrupt log (the exit-6 rule). The refs below are stamped
+		// after the loop so they share the node's final instant.
+		for seen(node.ID()) {
+			now = now.Add(time.Nanosecond)
+			if node, err = event.NodeAdd(namespace, *kind, title, by, *source, now); err != nil {
+				return nil, err
+			}
 		}
 		events := []event.Event{node}
 
