@@ -332,12 +332,6 @@ func TestBoardPage(t *testing.T) {
 	if len(b.Lanes) != 1 || b.Lanes[0].Items[0].Title != hostile {
 		t.Errorf("the embedded snapshot lost the item: %+v", b.Lanes)
 	}
-	// The page loads nothing and can send nothing.
-	for _, banned := range []string{"http://", "https://", "fetch(", "XMLHttpRequest", "<form", "src="} {
-		if strings.Contains(boardTemplate, banned) {
-			t.Errorf("the template contains %q; the page must be self-contained and read-only", banned)
-		}
-	}
 
 	custom := filepath.Join(dir, "elsewhere", "b.html")
 	if got := strings.TrimSpace(r.ok("board", "-o", custom)); got != custom {
@@ -351,10 +345,52 @@ func TestBoardPage(t *testing.T) {
 	}
 }
 
-// The template carries the marker exactly once; a second copy would leave one
-// unreplaced and the page would silently show no data.
-func TestBoardTemplateHasOneMarker(t *testing.T) {
-	if n := strings.Count(boardTemplate, boardMarker); n != 1 {
-		t.Errorf("the template has %d markers, want 1", n)
+// Each template carries the marker exactly once; a second copy would leave
+// one unreplaced and the page would silently show no data. Each page loads
+// nothing and can send nothing.
+func TestBoardTemplates(t *testing.T) {
+	for name, tmpl := range map[string]string{"board.html": boardTemplate, "lanes.html": lanesTemplate} {
+		if n := strings.Count(tmpl, boardMarker); n != 1 {
+			t.Errorf("%s has %d markers, want 1", name, n)
+		}
+		for _, banned := range []string{"http://", "https://", "fetch(", "XMLHttpRequest", "WebSocket", "<form", "src=", "innerHTML", "insertAdjacentHTML", "document.write"} {
+			if strings.Contains(tmpl, banned) {
+				t.Errorf("%s contains %q; the page must be self-contained, read-only, and put snapshot text in as text", name, banned)
+			}
+		}
+	}
+}
+
+// `wv board --lanes` writes the lanes page beside the plain page, with the
+// same snapshot inside, and leaves the plain page alone.
+func TestBoardLanesPage(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	hostile := `</script><script>alert(1)</script>`
+	r.id(hostile)
+
+	plain := strings.TrimSpace(r.ok("board"))
+	out := strings.TrimSpace(r.ok("board", "--lanes"))
+	if want := filepath.Join(dir, "cache", "weave", "lanes.html"); out != want {
+		t.Errorf("default path %q, want %q", out, want)
+	}
+	page, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(page, []byte("<title>weave lanes</title>")) {
+		t.Error("--lanes did not write the lanes page")
+	}
+	if bytes.Contains(page, []byte(boardMarker)) || bytes.Contains(page, []byte(hostile)) {
+		t.Error("the marker was not replaced, or a title reached the page unescaped")
+	}
+	if n := bytes.Count(page, []byte("</script>")); n != 1 {
+		t.Errorf("the page has %d closing script tags, want 1", n)
+	}
+	if p, _ := os.ReadFile(plain); !bytes.Contains(p, []byte("<title>weave board</title>")) {
+		t.Error("the plain page was overwritten")
+	}
+	if code, _, _ := r.run("board", "--json", "--lanes"); code != exitUsage {
+		t.Errorf("--json with --lanes exited %d, want %d", code, exitUsage)
 	}
 }

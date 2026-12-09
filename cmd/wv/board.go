@@ -16,8 +16,10 @@ import (
 )
 
 // boardVersion is the schema version of `wv board --json` (docs/WEAVE.md §5).
-// The page that draws the board is developed apart from this binary and reads
-// only this document, so a field removed or changed in meaning bumps it.
+// The pages that draw the board (board.html, lanes.html) read only this
+// document, as may pages built elsewhere, so a field removed or changed in
+// meaning bumps it. A field lanes.html reads is not checked by any test:
+// change one, and replay a few `wv board --lanes` pages in a browser.
 const boardVersion = 1
 
 // boardMarker is the single injection point in the page template.
@@ -25,6 +27,13 @@ const boardMarker = "/*BOARD_DATA*/null"
 
 //go:embed board.html
 var boardTemplate string
+
+// lanesTemplate draws the same snapshot as D13's lanes, animating from the
+// last snapshot it drew in that browser. board.html stays the plain view:
+// tables that work anywhere and show every field.
+//
+//go:embed lanes.html
+var lanesTemplate string
 
 const defaultBoardSince = 24 * time.Hour
 
@@ -317,7 +326,7 @@ func buildBoard(st *weave.State, now time.Time, since time.Duration) boardJSON {
 }
 
 // boardPath is where `wv board` writes by default.
-func boardPath() (string, error) {
+func boardPath(name string) (string, error) {
 	base := os.Getenv("XDG_CACHE_HOME")
 	if base == "" {
 		home, err := os.UserHomeDir()
@@ -326,24 +335,24 @@ func boardPath() (string, error) {
 		}
 		base = filepath.Join(home, ".cache")
 	}
-	return filepath.Join(base, "weave", "board.html"), nil
+	return filepath.Join(base, "weave", name), nil
 }
 
 // renderBoard injects the snapshot into the page template. json.Marshal
 // escapes <, > and & (and U+2028/9), so no title or fact name can close the
 // script element it lands in.
-func renderBoard(b boardJSON) ([]byte, error) {
-	if strings.Count(boardTemplate, boardMarker) != 1 {
+func renderBoard(tmpl string, b boardJSON) ([]byte, error) {
+	if strings.Count(tmpl, boardMarker) != 1 {
 		return nil, fmt.Errorf("the board template must contain %q exactly once", boardMarker)
 	}
 	data, err := json.Marshal(b)
 	if err != nil {
 		return nil, err
 	}
-	return bytes.Replace([]byte(boardTemplate), []byte(boardMarker), data, 1), nil
+	return bytes.Replace([]byte(tmpl), []byte(boardMarker), data, 1), nil
 }
 
-// cmdBoard writes the board (D13): a snapshot of everything the roadway
+// cmdBoard writes the board (D13): a snapshot of everything the board
 // draws, as JSON, or as one static page with that JSON inside it. The page is
 // read-only by construction: it is a file, and it holds no way to write.
 func cmdBoard(e *env, args []string) int {
@@ -351,11 +360,12 @@ func cmdBoard(e *env, args []string) int {
 	asJSON := fs.Bool("json", false, "print the snapshot as JSON instead of writing the page")
 	out := fs.String("o", "", "output `file`, or - for stdout (default: $XDG_CACHE_HOME/weave/board.html)")
 	since := fs.Duration("since", defaultBoardSince, "how far back done items and settled facts go")
+	lanes := fs.Bool("lanes", false, "write the lanes page instead of the plain one (default file: lanes.html)")
 	if code, ok := parseFlags(e, fs, args); !ok {
 		return code
 	}
-	if fs.NArg() > 0 || *since <= 0 {
-		fmt.Fprintln(e.stderr, "usage: wv board [--json] [-o file] [--since duration]")
+	if fs.NArg() > 0 || *since <= 0 || (*asJSON && *lanes) {
+		fmt.Fprintln(e.stderr, "usage: wv board [--json | --lanes] [-o file] [--since duration]")
 		return exitUsage
 	}
 	st, _, code := e.readState(*asJSON)
@@ -369,7 +379,11 @@ func cmdBoard(e *env, args []string) int {
 		printJSON(e, b)
 		return exitOK
 	}
-	page, err := renderBoard(b)
+	tmpl, name := boardTemplate, "board.html"
+	if *lanes {
+		tmpl, name = lanesTemplate, "lanes.html"
+	}
+	page, err := renderBoard(tmpl, b)
 	if err != nil {
 		return fail(e, exitStore, false, err)
 	}
@@ -379,7 +393,7 @@ func cmdBoard(e *env, args []string) int {
 	}
 	path := *out
 	if path == "" {
-		if path, err = boardPath(); err != nil {
+		if path, err = boardPath(name); err != nil {
 			return fail(e, exitStore, false, err)
 		}
 	}
