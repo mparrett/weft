@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -233,6 +235,68 @@ func TestAdapterIsAProducer(t *testing.T) {
 	}
 }
 
+func reviews(states ...string) []struct {
+	State string `json:"state"`
+} {
+	out := make([]struct {
+		State string `json:"state"`
+	}, len(states))
+	for i, s := range states {
+		out[i].State = s
+	}
+	return out
+}
+
+// wv observe reports a store it could not write as a store error, and says
+// "changed" only for what was committed.
+func TestObserveReportsAStoreFailure(t *testing.T) {
+	dir := scratch(t)
+	r := newRunner(t)
+	r.id("ship", "--wait", "pr:acme/api#212:merged")
+	withGH(t, map[string]string{"api repos/acme/api/issues/212": prStillUp})
+
+	got := decode[[]looked](t, r.ok("observe", "--json"))
+	if len(got) != 1 || !got[0].Changed {
+		t.Fatalf("first look: %+v", got)
+	}
+	got = decode[[]looked](t, r.ok("observe", "--json"))
+	if len(got) != 1 || got[0].Changed {
+		t.Errorf("a repeat look claimed a change: %+v", got)
+	}
+
+	log := filepath.Join(dir, "weave", "log.jsonl")
+	if err := os.WriteFile(log, append(logBytes(t, dir), []byte("{not json}\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := r.run("observe"); code != exitStore {
+		t.Errorf("wv observe on a corrupt log: exit %d, want %d", code, exitStore)
+	}
+}
+
+// Ahead of a command, the first gh failure ends the pass: every other pull
+// request would fail the same way, one timeout each.
+func TestALazyPassStopsAtTheFirstFailure(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	for _, n := range []string{"1", "2", "3", "4"} {
+		r.id("pr "+n, "--wait", "pr:acme/api#"+n+":merged")
+	}
+	g := withGH(t, nil)
+	g.err = &importer.ErrUnavailable{Err: errors.New("timeout")}
+	r.ok("ls")
+	if len(g.calls) != 1 {
+		t.Errorf("a failing gh was spawned %d times in one pass, want 1", len(g.calls))
+	}
+	r.ok("ls")
+	if len(g.calls) != 1 {
+		t.Errorf("the skipped facts were retried inside the window: %d calls", len(g.calls))
+	}
+	// Asked explicitly, every one is tried and reported.
+	if code, stdout, _ := r.run("observe"); code != exitExternal || strings.Count(stdout, "not checked") != 4 {
+		t.Errorf("wv observe: exit %d\n%s", code, stdout)
+	}
+}
+
 func TestJudge(t *testing.T) {
 	type check = struct {
 		Status     string `json:"status"`
@@ -254,6 +318,9 @@ func TestJudge(t *testing.T) {
 		{"pr:o/r#1:approved", ghView{State: "open", ReviewDecision: "APPROVED"}, true, false, "approved"},
 		{"pr:o/r#1:approved", ghView{State: "open", ReviewDecision: "CHANGES_REQUESTED"}, false, false, "review: changes requested"},
 		{"pr:o/r#1:approved", ghView{State: "open"}, false, false, "no review decision"},
+		{"pr:o/r#1:approved", ghView{State: "open", LatestReviews: reviews("COMMENTED", "APPROVED")}, true, false, "approved"},
+		{"pr:o/r#1:approved", ghView{State: "open", LatestReviews: reviews("APPROVED", "CHANGES_REQUESTED")}, false, false, "review: changes requested"},
+		{"pr:o/r#1:approved", ghView{State: "open", ReviewDecision: "REVIEW_REQUIRED", LatestReviews: reviews("APPROVED")}, false, false, "review: review required"},
 		{"pr:o/r#1:ci-green", ghView{State: "open", Checks: green}, true, false, "2 checks green"},
 		{"pr:o/r#1:ci-green", ghView{State: "open"}, false, false, "no checks reported"},
 		{"pr:o/r#1:ci-green", ghView{State: "open", Checks: []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {Status: "QUEUED"}}}, false, false, "1 of 2 checks failing"},

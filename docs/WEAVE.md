@@ -193,7 +193,7 @@ request) and the predicate is one of:
 |---|---|---|
 | `merged` | the pull request is merged | it closed without merging |
 | `closed` | the issue or pull request is closed or merged | — |
-| `approved` | the review decision is approved | it closed without merging |
+| `approved` | the review decision is approved; where the repo requires no reviews and GitHub reports no decision, someone's latest review approves and nobody's requests changes | it closed without merging |
 | `ci-green` | every reported check has finished and passed, and there is at least one | it closed without merging, with no checks |
 
 Any other predicate under such a ref is a plain fact that someone asserts.
@@ -218,8 +218,11 @@ Any other predicate under such a ref is a plain fact that someone asserts.
   not take it back. A later look is never taken, so there is nothing to record.
 - **Never an error on a read.** If `gh` is missing, logged out or refused, the
   facts stay "not yet", one line on stderr says they were not checked, and the
-  failure counts as a look so the next read does not spawn `gh` again. Only
-  `wv observe` reports it as an exit code (`7`).
+  failure counts as a look so the next read does not spawn `gh` again. Each
+  `gh` call has eight seconds, and ahead of a command the first failure ends
+  the pass. Only `wv observe` tries every one and reports a failure as an exit
+  code (`7`); observations of the pull requests it did reach are still
+  written, so `7` is the one nonzero exit that may have written something.
 - **Facts only.** The adapter writes `fact.observe` and nothing else. It never
   creates, takes or closes an item.
 
@@ -230,7 +233,8 @@ what the adapter saw.
 
 Flags may follow positionals. Reads take `--json`. Exit codes are weft's
 (`docs/BUILD.md` §5): `1` usage, `2` not found, `4` ambiguous id prefix, `5`
-rejected, `6` store error, `7` `gh` could not be asked (`wv observe` only). A nonzero exit wrote nothing.
+rejected, `6` store error, `7` `gh` could not be asked (`wv observe` only;
+§3.2). A nonzero exit wrote nothing.
 
 ```
 wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent]

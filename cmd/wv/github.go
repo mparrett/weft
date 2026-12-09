@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -22,8 +24,31 @@ import (
 
 const adapterGitHub = "gh"
 
+// ghTimeout bounds one gh call. The adapter runs ahead of every command, so a
+// gh stalled on a dead network would otherwise hang `wv done` and leave a
+// lease unreleased; a timeout is a failed look like any other.
+const ghTimeout = 8 * time.Second
+
+// ghExec is the production Runner: importer.Exec with a deadline.
+func ghExec(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.WaitDelay = time.Second
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, &importer.ErrUnavailable{Err: ctx.Err(), Detail: fmt.Sprintf("gh did not answer within %s", ghTimeout)}
+	}
+	if err != nil {
+		return nil, &importer.ErrUnavailable{Err: err, Detail: stderr.String()}
+	}
+	return out, nil
+}
+
 // ghRun is the shell-out to gh, a variable so tests never reach the network.
-var ghRun importer.Runner = importer.Exec
+var ghRun importer.Runner = ghExec
 
 // ghPredicates are the fact predicates the adapter can decide. Anything else
 // under a gh: or pr: ref is a plain fact that someone asserts.
@@ -55,8 +80,14 @@ func ghTarget(ref string) (repo string, number int, ok bool) {
 type ghView struct {
 	State          string `json:"state"` // open | closed | merged, lowercased
 	ReviewDecision string `json:"reviewDecision"`
-	Head           string `json:"headRefOid"`
-	Checks         []struct {
+	// LatestReviews is each reviewer's most recent review. It decides
+	// `approved` when the repo requires no reviews, where GitHub reports no
+	// review decision at all.
+	LatestReviews []struct {
+		State string `json:"state"`
+	} `json:"latestReviews"`
+	Head   string `json:"headRefOid"`
+	Checks []struct {
 		Status     string `json:"status"`     // check runs
 		Conclusion string `json:"conclusion"` // check runs
 		State      string `json:"state"`      // commit statuses
@@ -74,7 +105,7 @@ func ghFetch(run importer.Runner, repo string, number int, needPR bool) (ghView,
 		return ghView{State: it.State}, err
 	}
 	raw, err := run("pr", "view", strconv.Itoa(number), "--repo", repo,
-		"--json", "state,reviewDecision,headRefOid,statusCheckRollup")
+		"--json", "state,reviewDecision,latestReviews,headRefOid,statusCheckRollup")
 	if err != nil {
 		return ghView{}, err
 	}
@@ -128,6 +159,27 @@ func ghJudge(n weave.FactName, v ghView) (met, dead bool, detail string) {
 			return false, true, "closed without merging"
 		}
 		if v.ReviewDecision == "" {
+			// GitHub can report no review decision at all where no rule
+			// requires reviews. If that were the end of it, an approval there
+			// would never register and its waiters would wait forever behind
+			// a producer that looks healthy. So the
+			// reviews themselves decide: someone approved, and nobody's latest
+			// review asks for changes.
+			var approvals, objections int
+			for _, r := range v.LatestReviews {
+				switch r.State {
+				case "APPROVED":
+					approvals++
+				case "CHANGES_REQUESTED":
+					objections++
+				}
+			}
+			switch {
+			case objections > 0:
+				return false, false, "review: changes requested"
+			case approvals > 0:
+				return true, false, "approved"
+			}
 			return false, false, "no review decision"
 		}
 		return false, false, "review: " + strings.ToLower(strings.ReplaceAll(v.ReviewDecision, "_", " "))
@@ -230,21 +282,26 @@ type looked struct {
 // observe checks the pending facts the adapter watches that are due a look
 // (all of them under force), and records what changed.
 //
-// It never fails the command it runs ahead of: gh being missing or logged out
-// leaves the facts "not yet", which is true, and says so once on stderr.
-// Unchanged upstream appends nothing (EVENTS.md §3.9's rule, here too).
-func (e *env) observe(force bool) []looked {
+// Ahead of a command (force false) its error is dropped by the caller: gh
+// being missing or logged out leaves the facts "not yet", which is true, and
+// one line on stderr says so. Unchanged upstream appends nothing (EVENTS.md
+// §3.9's rule, here too).
+//
+// The error is a store error only. A gh failure is reported per fact, in
+// looked.Error, because one pull request being unreachable says nothing about
+// the next.
+func (e *env) observe(force bool) ([]looked, error) {
 	every := resolveObserveEvery()
 	if !force && every == 0 {
-		return nil
+		return nil, nil
 	}
 	s, dir, err := openStore()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	st, err := e.foldState(s.Fold)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	now := e.now()
 	looks := loadLooks(dir)
@@ -271,15 +328,28 @@ func (e *env) observe(force bool) []looked {
 		groups[t] = append(groups[t], p.Fact)
 	}
 	if len(order) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var out []looked
 	var events []event.Event
+	at := map[string]int{} // fact -> its index in out, for events
 	by, _ := resolveActor(dir)
-	warned := false
+	var failed error
 	for _, t := range order {
 		facts := groups[t]
+		// A failed look still counts as a look. Otherwise a machine with no gh
+		// pays a failing spawn on every read.
+		for _, f := range facts {
+			looks[f] = now
+		}
+		// Ahead of a command, the first failure ends the pass: gh that is
+		// logged out or cannot reach the network will fail the same way for
+		// every other pull request, and each attempt can cost a full timeout
+		// in front of a command that only wanted to mark an item done.
+		if failed != nil && !force {
+			continue
+		}
 		needPR := false
 		for _, f := range facts {
 			needPR = needPR || ghNeedsPR(weave.ParseFact(f))
@@ -287,55 +357,64 @@ func (e *env) observe(force bool) []looked {
 		// One gh call per issue or pull request, however many of its facts are
 		// waited on: process spawn is the cost here.
 		view, err := ghFetch(ghRun, t.repo, t.number, needPR)
-		for _, f := range facts {
-			// A failed look still counts as a look. Otherwise a machine with
-			// no gh pays a failing spawn on every read.
-			looks[f] = now
-			if err != nil {
-				out = append(out, looked{Fact: f, Error: err.Error()})
-				continue
+		if err != nil {
+			if failed == nil {
+				fmt.Fprintf(e.stderr, "wv: GitHub facts not checked: %v\n", err)
 			}
+			failed = err
+			for _, f := range facts {
+				out = append(out, looked{Fact: f, Error: err.Error()})
+			}
+			continue
+		}
+		for _, f := range facts {
 			met, dead, detail := ghJudge(weave.ParseFact(f), view)
-			l := looked{Fact: f, Met: met, Dead: dead, Detail: detail}
 			if prev := st.Observed[f]; prev == nil || prev.Met != met || prev.Dead != dead || prev.Detail != detail {
 				ev := weave.FactObserve(f, adapterGitHub, met, dead, detail, by, now)
-				if ev.Seal() == nil {
-					events = append(events, ev)
-					l.Changed = true
+				if err := ev.Seal(); err != nil {
+					return out, err
 				}
+				events = append(events, ev)
+				at[f] = len(out)
 			}
-			out = append(out, l)
+			out = append(out, looked{Fact: f, Met: met, Dead: dead, Detail: detail})
 		}
-		if err != nil && !warned {
-			warned = true
-			fmt.Fprintf(e.stderr, "wv: GitHub facts not checked: %v\n", err)
+	}
+	if len(events) > 0 {
+		var kept []event.Event
+		err := s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+			// Diffed again under the lock: another process may have recorded
+			// the same look between our read and now, and writing it twice is
+			// the redundant event the idempotence rule forbids.
+			cur, err := e.foldState(fold)
+			if err != nil {
+				return nil, err
+			}
+			kept = nil
+			for _, ev := range events {
+				prev := cur.Observed[ev.Str("fact")]
+				met, _ := ev["met"].(bool)
+				dead, _ := ev["dead"].(bool)
+				if prev != nil && prev.Met == met && prev.Dead == dead && prev.Detail == ev.Str("detail") {
+					continue
+				}
+				kept = append(kept, ev)
+			}
+			return kept, nil
+		})
+		if err != nil {
+			// Nothing landed, so the looks are not remembered either: the next
+			// read looks again rather than sitting out a window on a write that
+			// never happened.
+			return out, err
+		}
+		// Changed is what was committed, not what was intended.
+		for _, ev := range kept {
+			out[at[ev.Str("fact")]].Changed = true
 		}
 	}
 	saveLooks(dir, looks)
-	if len(events) == 0 {
-		return out
-	}
-	_ = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
-		// Diffed again under the lock: another process may have recorded the
-		// same look between our read and now, and writing it twice is the
-		// redundant event the idempotence rule forbids.
-		cur, err := e.foldState(fold)
-		if err != nil {
-			return nil, err
-		}
-		var keep []event.Event
-		for _, ev := range events {
-			prev := cur.Observed[ev.Str("fact")]
-			met, _ := ev["met"].(bool)
-			dead, _ := ev["dead"].(bool)
-			if prev != nil && prev.Met == met && prev.Dead == dead && prev.Detail == ev.Str("detail") {
-				continue
-			}
-			keep = append(keep, ev)
-		}
-		return keep, nil
-	})
-	return out
+	return out, nil
 }
 
 // cmdObserve looks now, whatever the freshness window says, and prints what
@@ -350,7 +429,10 @@ func cmdObserve(e *env, args []string) int {
 		fmt.Fprintf(e.stderr, "wv observe: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
-	out := e.observe(true)
+	out, err := e.observe(true)
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Fact < out[j].Fact })
 	if *asJSON {
 		if out == nil {

@@ -118,7 +118,9 @@ func runAt(now func() time.Time, args []string, stdout, stderr io.Writer) int {
 	// GitHub facts are checked lazily, ahead of any command that might read
 	// them (D11), at most once per freshness window. observe does its own.
 	if args[0] != "env" && args[0] != "observe" {
-		e.observe(false)
+		// Its error is dropped: a look that could not be recorded must not
+		// fail the command, which reports a broken store itself.
+		_, _ = e.observe(false)
 	}
 	return cmd.run(e, args[1:])
 }
