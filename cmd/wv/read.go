@@ -1,0 +1,281 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/mparrett/weft/internal/render"
+	"github.com/mparrett/weft/internal/weave"
+)
+
+func idWidth(st *weave.State) int { return render.Width(st.IDs()) }
+
+func short(id string, width int) string { return render.Short(id, width) }
+
+// states snapshots every item's derived state, so a write can report what it
+// woke by comparing against the state after it.
+func states(st *weave.State, now time.Time) map[string]string {
+	out := make(map[string]string, len(st.Items))
+	for _, it := range st.Ordered() {
+		out[it.ID] = st.StateOf(it, now)
+	}
+	return out
+}
+
+// woken returns the items a write released: waiting before, ready after. An
+// item that left waiting by being marked was closed, not released, and a
+// caller picking up work from this list must never be handed it.
+func woken(st *weave.State, before map[string]string, now time.Time) []*weave.Item {
+	var out []*weave.Item
+	for _, it := range st.Ordered() {
+		if before[it.ID] == weave.StateWaiting && st.StateOf(it, now) == weave.StateReady {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// itemLine is the one-line form of an item, shared by ls and every write's
+// confirmation. A waiting item names what it waits on, because "waiting" alone
+// sends the reader to a second command.
+func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string {
+	state := st.StateOf(it, now)
+	line := fmt.Sprintf("%s  %-9s  %s  [%s]", short(it.ID, width), state, it.Title, it.NS)
+	if unmet := st.Unmet(it, now); state == weave.StateWaiting {
+		names := make([]string, 0, len(unmet))
+		for _, w := range unmet {
+			names = append(names, w.Fact)
+		}
+		line += "  <- " + strings.Join(names, ", ")
+	}
+	return line
+}
+
+// factProvenance says who made a fact true and how. A fact asserted on a
+// user's behalf is marked here and nowhere else, so every view that prints a
+// settled fact goes through this.
+func factProvenance(st *weave.State, f *weave.Fact, width int) string {
+	switch {
+	case f == nil:
+		return "not yet"
+	case f.Item != "":
+		return fmt.Sprintf("made by item %s, done by %s at %s", short(f.Item, width), f.By, stamp(f.At))
+	case f.ForUser != "":
+		return fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At))
+	}
+	return fmt.Sprintf("asserted by %s at %s", f.By, stamp(f.At))
+}
+
+func printEffects(e *env, st *weave.State, before map[string]string, asserted []string, width int, now time.Time) {
+	for _, f := range asserted {
+		fmt.Fprintf(e.stdout, "  asserted  %s\n", f)
+	}
+	for _, it := range woken(st, before, now) {
+		fmt.Fprintf(e.stdout, "  woke      %s\n", itemLine(st, it, width, now))
+	}
+}
+
+type waitJSON struct {
+	Fact string `json:"fact"`
+	Ask  string `json:"ask,omitempty"`
+	Met  bool   `json:"met"`
+}
+
+type factJSON struct {
+	Fact    string `json:"fact"`
+	True    bool   `json:"true"`
+	By      string `json:"by,omitempty"`
+	At      string `json:"at,omitempty"`
+	Source  string `json:"source,omitempty"`
+	ForUser string `json:"for_user,omitempty"`
+	Item    string `json:"item,omitempty"`
+}
+
+type itemJSON struct {
+	ID         string     `json:"id"`
+	Title      string     `json:"title"`
+	NS         string     `json:"ns"`
+	Workstream string     `json:"workstream,omitempty"`
+	State      string     `json:"state"`
+	Owner      string     `json:"owner"`
+	By         string     `json:"by"`
+	At         string     `json:"at"`
+	Waits      []waitJSON `json:"waits"`
+	Makes      []factJSON `json:"makes"`
+	MarkedBy   string     `json:"marked_by,omitempty"`
+	MarkedAt   string     `json:"marked_at,omitempty"`
+}
+
+func factToJSON(name string, f *weave.Fact) factJSON {
+	if f == nil {
+		return factJSON{Fact: name}
+	}
+	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item}
+}
+
+func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
+	out := itemJSON{
+		ID: it.ID, Title: it.Title, NS: it.NS, Workstream: it.Workstream,
+		State: st.StateOf(it, now), Owner: it.Owner, By: it.By, At: stamp(it.At),
+		Waits: []waitJSON{}, Makes: []factJSON{},
+	}
+	for _, w := range it.Waits {
+		out.Waits = append(out.Waits, waitJSON{Fact: w.Fact, Ask: w.Ask, Met: st.Met(w.Fact, now)})
+	}
+	for _, m := range it.Makes {
+		out.Makes = append(out.Makes, factToJSON(m, st.Facts[m]))
+	}
+	if it.Mark != "" {
+		out.MarkedBy, out.MarkedAt = it.MarkBy, stamp(it.MarkAt)
+	}
+	return out
+}
+
+func wokenJSON(st *weave.State, before map[string]string, now time.Time) []itemJSON {
+	out := []itemJSON{}
+	for _, it := range woken(st, before, now) {
+		out = append(out, toJSON(st, it, now))
+	}
+	return out
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func printJSON(e *env, v any) {
+	enc := json.NewEncoder(e.stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}
+
+func printItem(e *env, st *weave.State, it *weave.Item, width int, asJSON bool) {
+	if asJSON {
+		printJSON(e, toJSON(st, it, e.now()))
+		return
+	}
+	fmt.Fprintln(e.stdout, itemLine(st, it, width, e.now()))
+}
+
+func cmdLs(e *env, args []string) int {
+	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
+	all := fs.Bool("all", false, "include done and cancelled items")
+	state := fs.String("state", "", "only items in this `state`: waiting, ready, done or cancelled")
+	nsFlag := fs.String("ns", "", "only items in this `repo`")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if code, ok := parseFlags(e, fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(e.stderr, "wv ls: unexpected argument %q\n", fs.Arg(0))
+		return exitUsage
+	}
+	switch *state {
+	case "", weave.StateWaiting, weave.StateReady, weave.StateDone, weave.StateCancelled:
+	default:
+		fmt.Fprintf(e.stderr, "wv ls: unknown state %q (want waiting, ready, done or cancelled)\n", *state)
+		return exitUsage
+	}
+	s, _, err := openStore()
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	st, err := foldState(s.Fold)
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	now := e.now()
+	width := idWidth(st)
+	out := []itemJSON{}
+	for _, it := range st.Ordered() {
+		is := st.StateOf(it, now)
+		if *state != "" && is != *state {
+			continue
+		}
+		if *state == "" && !*all && it.Mark != "" {
+			continue
+		}
+		if *nsFlag != "" && it.NS != *nsFlag {
+			continue
+		}
+		if *asJSON {
+			out = append(out, toJSON(st, it, now))
+			continue
+		}
+		fmt.Fprintln(e.stdout, itemLine(st, it, width, now))
+	}
+	if *asJSON {
+		printJSON(e, out)
+	}
+	return exitOK
+}
+
+func cmdShow(e *env, args []string) int {
+	fs := flag.NewFlagSet("show", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if code, ok := parseFlags(e, fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(e.stderr, "usage: wv show <item>")
+		return exitUsage
+	}
+	s, _, err := openStore()
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	st, err := foldState(s.Fold)
+	if err != nil {
+		return fail(e, exitStore, *asJSON, err)
+	}
+	it, err := st.Resolve(fs.Arg(0))
+	if err != nil {
+		return fail(e, codeFor(err), *asJSON, err)
+	}
+	now := e.now()
+	if *asJSON {
+		printJSON(e, toJSON(st, it, now))
+		return exitOK
+	}
+	width := idWidth(st)
+	row := func(k, v string) { fmt.Fprintf(e.stdout, "  %-11s %s\n", k, v) }
+	fmt.Fprintf(e.stdout, "%s  %s\n", short(it.ID, width), it.Title)
+	row("state", st.StateOf(it, now))
+	row("ns", it.NS)
+	if it.Workstream != "" {
+		row("workstream", it.Workstream)
+	}
+	row("owner", it.Owner)
+	row("registered", fmt.Sprintf("%s by %s", stamp(it.At), it.By))
+	if it.Mark != "" {
+		row(it.Mark, fmt.Sprintf("%s by %s", stamp(it.MarkAt), it.MarkBy))
+	}
+	if len(it.Waits) > 0 {
+		fmt.Fprintln(e.stdout, "  waits")
+		for _, w := range it.Waits {
+			box, detail := "[ ]", ""
+			if st.Met(w.Fact, now) {
+				box = "[x]"
+				if f := st.Facts[w.Fact]; f != nil {
+					detail = "  " + factProvenance(st, f, width)
+				}
+			} else if w.Ask != "" {
+				detail = fmt.Sprintf("  ask: %s", w.Ask)
+			}
+			fmt.Fprintf(e.stdout, "    %s %s%s\n", box, w.Fact, detail)
+		}
+	}
+	if len(it.Makes) > 0 {
+		fmt.Fprintln(e.stdout, "  makes")
+		for _, m := range it.Makes {
+			fmt.Fprintf(e.stdout, "    %s  %s\n", m, factProvenance(st, st.Facts[m], width))
+		}
+	}
+	return exitOK
+}

@@ -158,6 +158,23 @@ Two things here are easy to break by accident:
   rendered output means re-verifying the pasted blocks by hand until
   replay-and-diff transcripts (as a `tools/test_*.py`) are built.
 
+## weave (`wv`)
+
+A second binary, `cmd/wv`, lives here: items that wait on facts
+(`docs/WEAVE.md`, whose §2 table says which decisions are built). It reuses
+`internal/{event,store,actor,ns,cli,render}` and folds in `internal/weave`.
+
+- **`wv` never opens weft's log.** It resolves `WEAVE_HOME` and goes through
+  `store.OpenAt`; `store.Open` resolves `WEFT_HOME`, and one call to it puts
+  weave events in the weft log, where the weft fold ignores them silently.
+  `TestWeftStoreIsUntouched` pins it.
+- **Item state is derived at read time, with the clock.** A `time:` wait is
+  met with no write, so nothing may cache or store a state. Commands take the
+  clock from `env.now`; a bare `time.Now()` in a command is untestable.
+- **A relayed `user:` fact is marked in `factProvenance` and nowhere else**
+  (`cmd/wv/read.go`). A new view that prints a settled fact without going
+  through it shows an agent's relay as the user's own approval.
+
 ## Normative docs — read before writing code
 
 1. **`docs/SPEC.md`** — what `weft` is. Data model, edge kinds, storage,

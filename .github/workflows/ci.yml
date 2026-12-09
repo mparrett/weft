@@ -31,11 +31,13 @@ jobs:
       # an unstamped binary works perfectly and simply cannot say what it is.
       - name: version is stamped
         run: |
-          v=$(./dist/weft --version)
-          echo "$v"
-          case "$v" in
-            0.0.0-dev*) echo "the build did not apply -ldflags"; exit 1 ;;
-          esac
+          for bin in weft wv; do
+            v=$(./dist/$bin --version)
+            echo "$bin $v"
+            case "$v" in
+              0.0.0-dev*) echo "the build did not apply -ldflags to $bin"; exit 1 ;;
+            esac
+          done
 
       - name: test
         run: make test

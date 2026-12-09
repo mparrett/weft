@@ -11,6 +11,9 @@
 # binary and nothing to cold start.
 
 BIN     := dist/weft
+# weave, the companion binary (docs/WEAVE.md). Built and stamped with weft so
+# the two cannot report different commits from one tree.
+WV_BIN  := dist/wv
 RELEASE := 0.1.0
 
 # A build from a modified tree is not the commit it names. Saying so is the
@@ -43,6 +46,7 @@ TOOL_TESTS := $(wildcard tools/test_*.py)
 
 build:
 	go build -ldflags "$(GOFLAGS_LD)" -o $(BIN) ./cmd/weft
+	go build -ldflags "$(GOFLAGS_LD)" -o $(WV_BIN) ./cmd/wv
 
 # The verification ladder, in BUILD.md §4 order: it builds, it runs, it passes.
 # smoke depends on build, so a stale binary cannot pass rung 2.
@@ -101,7 +105,8 @@ fuzz:
 install: build
 	@mkdir -p $(PREFIX)
 	install -m 0755 $(BIN) $(PREFIX)/weft
-	@echo "installed $(PREFIX)/weft ($(VERSION))"
+	install -m 0755 $(WV_BIN) $(PREFIX)/wv
+	@echo "installed $(PREFIX)/weft and $(PREFIX)/wv ($(VERSION))"
 
 # Useful in CI and when reporting a bug: what a build here would call itself.
 version:

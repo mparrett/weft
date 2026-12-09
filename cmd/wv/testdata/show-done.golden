@@ -1,0 +1,11 @@
+bf07230  push the retry fix
+  state       done
+  ns          acme/api
+  workstream  auth
+  owner       claude:s1
+  registered  2026-03-01T12:00:01Z by claude:s1
+  done        2026-03-01T12:00:11Z by claude:s1
+  waits
+    [x] user:alex:approve-push  asserted FOR user alex by claude:s1 (relayed, not asserted by alex) at 2026-03-01T12:00:10Z
+  makes
+    pr:acme/api#212:fixes-pushed  made by item bf07230, done by claude:s1 at 2026-03-01T12:00:11Z

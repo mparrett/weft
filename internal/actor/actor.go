@@ -42,9 +42,14 @@ func ResolveFrom(storeDir string) (name, source string) {
 	return "user:unknown", "fallback"
 }
 
-// fromConfig reads actor= from <storeDir>/config, a minimal key=value file.
-// A missing or malformed config is not an error — it just does not match.
+// fromConfig reads actor= from <storeDir>/config.
 func fromConfig(storeDir string) string {
+	return ConfigValue(storeDir, "actor")
+}
+
+// ConfigValue reads one key from <storeDir>/config, a minimal key=value file.
+// A missing or malformed config is not an error — it just does not match.
+func ConfigValue(storeDir, want string) string {
 	f, err := os.Open(filepath.Join(storeDir, "config"))
 	if err != nil {
 		return ""
@@ -58,7 +63,7 @@ func fromConfig(storeDir string) string {
 			continue
 		}
 		key, value, found := strings.Cut(line, "=")
-		if found && strings.TrimSpace(key) == "actor" {
+		if found && strings.TrimSpace(key) == want {
 			return strings.TrimSpace(value)
 		}
 	}
