@@ -472,3 +472,19 @@ func TestLeaseEndedWoken(t *testing.T) {
 		t.Errorf("woken lease ran out: %+v", end)
 	}
 }
+
+// A lease that ran out keeps saying so after a later event clears the item's
+// lease record, here a wait added by someone else.
+func TestLeaseEndedSurvivesALaterWait(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("Update docs")
+	r.ok("take", id, "--ttl", "5m")
+	r.at(2 * time.Hour)
+	r.as("user:alex")
+	r.ok("wait", id, "user:alex:review")
+	end := r.item(id).LeaseEnded
+	if end == nil || end.How != "expired" || end.Holder != "claude:s1" || end.At >= "2026-03-01T14:00:00Z" {
+		t.Errorf("after a wait on a lapsed lease: %+v, want it still expired at the lease's own time", end)
+	}
+}

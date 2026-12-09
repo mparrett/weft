@@ -486,7 +486,8 @@ if (!DATA) {
   };
   const advance = next => enqueue(async () => {
     if (next.version !== shown.version) { location.reload(); return; }
-    if (moved(shown, next)) { last = { from: shown, to: next }; btn.hidden = false; }
+    // Replay always ends on the newest snapshot, even when this one moved nothing.
+    if (moved(shown, next)) { last = { from: shown, to: next }; btn.hidden = false; } else if (last) last.to = next;
     const from = shown; shown = next;
     // If the animation fails, draw the new snapshot plainly rather than stay on the old one.
     try { await transition(from, next); } catch (err) { console.error("weave lanes:", err); show(next); }

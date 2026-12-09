@@ -179,6 +179,20 @@ func (s *State) LeaseEnd(it *Item, now time.Time) *LeaseEnd {
 	return nil
 }
 
+// noteEnd records how the item's lease ended as an event clears it: by that
+// event if the lease was live, else by having run out earlier, which would
+// be lost once the event clears the lease it is worked out from.
+func (s *State) noteEnd(it *Item, at time.Time, how, by string) {
+	l := s.lastLease(it, at)
+	switch {
+	case l == nil:
+	case l.Expires.After(at):
+		it.ended = &LeaseEnd{Holder: l.Holder, How: how, At: at, By: by}
+	default:
+		it.ended = &LeaseEnd{Holder: l.Holder, How: EndedExpired, At: l.Expires}
+	}
+}
+
 // lastLease is the item's most recent lease as of now, taken or woken, with
 // its renewals applied, whether or not it has run out.
 func (s *State) lastLease(it *Item, now time.Time) *Lease {
@@ -250,9 +264,7 @@ func (s *State) applyLease(e event.Event, at time.Time) {
 		if it == nil || it.Mark != "" {
 			return
 		}
-		if held := s.LeaseOf(it, at); held != nil {
-			it.ended = &LeaseEnd{Holder: held.Holder, How: EndedReleased, At: at, By: e.Str("by")}
-		}
+		s.noteEnd(it, at, EndedReleased, e.Str("by"))
 		it.lease = nil
 		it.leaseEventAt = at
 	case KindAgentSeen:

@@ -195,12 +195,11 @@ func (s *State) Apply(e event.Event) error {
 		// wake the item either, so ending the lease for it would drop work in
 		// progress into ready with its holder none the wiser.
 		fact := e.Str("fact")
-		held := s.LeaseOf(it, at)
+		if !it.hasWait(fact) && !s.Met(fact, at) {
+			s.noteEnd(it, at, EndedWaiting, e.Str("by"))
+		}
 		if it.addWait(Wait{Fact: fact, Ask: e.Str("ask"), At: at, By: e.Str("by")}) && !s.Met(fact, at) {
 			it.lease = nil
-			if held != nil {
-				it.ended = &LeaseEnd{Holder: held.Holder, How: EndedWaiting, At: at, By: e.Str("by")}
-			}
 		}
 	case KindItemDone, KindItemCancel:
 		it := s.Items[e.Str("item")]
@@ -247,6 +246,20 @@ func (s *State) Apply(e event.Event) error {
 }
 
 // addWait reports whether the wait was new.
+// hasWait reports whether the item already waits on a fact (an empty fact
+// counts as present, since addWait refuses it).
+func (it *Item) hasWait(fact string) bool {
+	if fact == "" {
+		return true
+	}
+	for _, have := range it.Waits {
+		if have.Fact == fact {
+			return true
+		}
+	}
+	return false
+}
+
 func (it *Item) addWait(w Wait) bool {
 	if w.Fact == "" {
 		return false

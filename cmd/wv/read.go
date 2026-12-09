@@ -39,9 +39,6 @@ func woken(st *weave.State, before map[string]string, now time.Time) []*weave.It
 	return out
 }
 
-// itemLine is the one-line form of an item, shared by ls and every write's
-// confirmation. A waiting item names what it waits on, because "waiting" alone
-// sends the reader to a second command.
 // leaseEndText says how an item's last lease ended, for `wv show`.
 func leaseEndText(end *weave.LeaseEnd) string {
 	switch end.How {
@@ -57,6 +54,9 @@ func leaseEndText(end *weave.LeaseEnd) string {
 	}
 }
 
+// itemLine is the one-line form of an item, shared by ls and every write's
+// confirmation. A waiting item names what it waits on, because "waiting" alone
+// sends the reader to a second command.
 func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string {
 	state := st.StateOf(it, now)
 	line := fmt.Sprintf("%s  %-9s  %s  [%s]", short(it.ID, width), state, it.Title, it.NS)
