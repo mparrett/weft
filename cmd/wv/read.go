@@ -25,13 +25,14 @@ func states(st *weave.State, now time.Time) map[string]string {
 	return out
 }
 
-// woken returns the items a write released: waiting before, ready after. An
-// item that left waiting by being marked was closed, not released, and a
-// caller picking up work from this list must never be handed it.
+// woken returns the items a write released: waiting before, ready or doing
+// after (doing when the item went straight back to a live owner, D6). An item
+// that left waiting by being marked was closed, not released, and a caller
+// picking up work from this list must never be handed it.
 func woken(st *weave.State, before map[string]string, now time.Time) []*weave.Item {
 	var out []*weave.Item
 	for _, it := range st.Ordered() {
-		if before[it.ID] == weave.StateWaiting && st.StateOf(it, now) == weave.StateReady {
+		if before[it.ID] == weave.StateWaiting && it.Mark == "" && st.StateOf(it, now) != weave.StateWaiting {
 			out = append(out, it)
 		}
 	}
@@ -50,6 +51,9 @@ func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string 
 			names = append(names, w.Fact)
 		}
 		line += "  <- " + strings.Join(names, ", ")
+	}
+	if l := st.LeaseOf(it, now); l != nil {
+		line += fmt.Sprintf("  @ %s until %s", l.Holder, stamp(l.Expires))
 	}
 	return line
 }
@@ -105,8 +109,17 @@ type itemJSON struct {
 	At         string     `json:"at"`
 	Waits      []waitJSON `json:"waits"`
 	Makes      []factJSON `json:"makes"`
+	Lease      *leaseJSON `json:"lease,omitempty"`
 	MarkedBy   string     `json:"marked_by,omitempty"`
 	MarkedAt   string     `json:"marked_at,omitempty"`
+}
+
+type leaseJSON struct {
+	Holder  string `json:"holder"`
+	Expires string `json:"expires"`
+	// Woken is true for a lease no event recorded: the item's last wait landed
+	// and it went back to its live last owner.
+	Woken bool `json:"woken,omitempty"`
 }
 
 func factToJSON(name string, f *weave.Fact) factJSON {
@@ -130,6 +143,9 @@ func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
 	}
 	if it.Mark != "" {
 		out.MarkedBy, out.MarkedAt = it.MarkBy, stamp(it.MarkAt)
+	}
+	if l := st.LeaseOf(it, now); l != nil {
+		out.Lease = &leaseJSON{Holder: l.Holder, Expires: stamp(l.Expires), Woken: l.Woken}
 	}
 	return out
 }
@@ -166,7 +182,7 @@ func printItem(e *env, st *weave.State, it *weave.Item, width int, asJSON bool) 
 func cmdLs(e *env, args []string) int {
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
 	all := fs.Bool("all", false, "include done and cancelled items")
-	state := fs.String("state", "", "only items in this `state`: waiting, ready, done or cancelled")
+	state := fs.String("state", "", "only items in this `state`: waiting, ready, doing, done or cancelled")
 	nsFlag := fs.String("ns", "", "only items in this `repo`")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	if code, ok := parseFlags(e, fs, args); !ok {
@@ -177,16 +193,16 @@ func cmdLs(e *env, args []string) int {
 		return exitUsage
 	}
 	switch *state {
-	case "", weave.StateWaiting, weave.StateReady, weave.StateDone, weave.StateCancelled:
+	case "", weave.StateWaiting, weave.StateReady, weave.StateDoing, weave.StateDone, weave.StateCancelled:
 	default:
-		fmt.Fprintf(e.stderr, "wv ls: unknown state %q (want waiting, ready, done or cancelled)\n", *state)
+		fmt.Fprintf(e.stderr, "wv ls: unknown state %q (want waiting, ready, doing, done or cancelled)\n", *state)
 		return exitUsage
 	}
 	s, _, err := openStore()
 	if err != nil {
 		return fail(e, exitStore, *asJSON, err)
 	}
-	st, err := foldState(s.Fold)
+	st, err := e.foldState(s.Fold)
 	if err != nil {
 		return fail(e, exitStore, *asJSON, err)
 	}
@@ -230,7 +246,7 @@ func cmdShow(e *env, args []string) int {
 	if err != nil {
 		return fail(e, exitStore, *asJSON, err)
 	}
-	st, err := foldState(s.Fold)
+	st, err := e.foldState(s.Fold)
 	if err != nil {
 		return fail(e, exitStore, *asJSON, err)
 	}
@@ -251,7 +267,15 @@ func cmdShow(e *env, args []string) int {
 	if it.Workstream != "" {
 		row("workstream", it.Workstream)
 	}
-	row("owner", it.Owner)
+	if l := st.LeaseOf(it, now); l != nil {
+		how := ""
+		if l.Woken {
+			how = " (woken: its last wait landed while they were live)"
+		}
+		row("doing", fmt.Sprintf("%s until %s%s", l.Holder, stamp(l.Expires), how))
+	} else {
+		row("owner", it.Owner+" (last)")
+	}
 	row("registered", fmt.Sprintf("%s by %s", stamp(it.At), it.By))
 	if it.Mark != "" {
 		row(it.Mark, fmt.Sprintf("%s by %s", stamp(it.MarkAt), it.MarkBy))

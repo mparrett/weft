@@ -133,8 +133,10 @@ func TestRegisterWaitAssertDone(t *testing.T) {
 		t.Errorf("assert did not report the item it woke:\n%s", out)
 	}
 	t.Setenv("WEAVE_ACTOR", "claude:s1")
-	if got := r.state(push); got != "ready" {
-		t.Fatalf("push is %s after approval, want ready", got)
+	// claude:s1 registered it seconds ago, so it is live and the item goes
+	// straight back to it (D6).
+	if got := r.state(push); got != "doing" {
+		t.Fatalf("push is %s after approval, want doing", got)
 	}
 	if got := r.state(docs); got != "waiting" {
 		t.Fatalf("docs is %s before push is done, want waiting", got)
@@ -146,8 +148,8 @@ func TestRegisterWaitAssertDone(t *testing.T) {
 			t.Errorf("done output missing %q:\n%s", want, out)
 		}
 	}
-	if got := r.state(docs); got != "ready" {
-		t.Errorf("docs is %s after its fact was made, want ready", got)
+	if got := r.state(docs); got != "doing" {
+		t.Errorf("docs is %s after its fact was made, want doing", got)
 	}
 }
 
@@ -409,6 +411,7 @@ func script(t *testing.T) (dir string, r *runner, ids []string) {
 	misc := r.id("untitled scrap", "--triage")
 	gone := r.id("abandoned idea", "--ns", "acme/web")
 	r.ok("cancel", gone)
+	r.id("in flight", "--take")
 	r.ok("assert", "user:alex:approve-push", "--for-user")
 	r.ok("done", push)
 	return dir, r, []string{push, docs, misc, gone}

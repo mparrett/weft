@@ -171,6 +171,13 @@ A second binary, `cmd/wv`, lives here: items that wait on facts
 - **Item state is derived at read time, with the clock.** A `time:` wait is
   met with no write, so nothing may cache or store a state. Commands take the
   clock from `env.now`; a bare `time.Now()` in a command is untestable.
+- **Leases are derived, never read off the item.** `State.LeaseOf` applies
+  expiry, renewals, the unmet-wait rule and wakes (`docs/WEAVE.md` §3.1); the
+  `lease` field is only the last one an event recorded. Anything that asks
+  "who is doing this" goes through `LeaseOf` or `StateOf`.
+- **`env.touch` runs before every command and must never change its outcome**
+  (`cmd/wv/lease.go`). It renews the caller's leases, throttled to a sixth of a TTL;
+  dropping the throttle makes every read a write. `wv env` is exempt.
 - **A relayed `user:` fact is marked in `factProvenance` and nowhere else**
   (`cmd/wv/read.go`). A new view that prints a settled fact without going
   through it shows an agent's relay as the user's own approval.

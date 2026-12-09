@@ -1,0 +1,254 @@
+package weave
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mparrett/weft/internal/event"
+)
+
+// Lease and identity event kinds (docs/WEAVE.md §3).
+const (
+	KindLeaseTake    = "lease.take"
+	KindLeaseRelease = "lease.release"
+	KindAgentSeen    = "agent.seen"
+	KindAgentAdopt   = "agent.adopt"
+)
+
+// StateDoing is an open item with no unmet wait and a live lease.
+const StateDoing = "doing"
+
+// DefaultTTL is how long a lease lasts without a renewal, and how recently an
+// agent must have written to count as live. Short on purpose: an agent that
+// dies mid-task should hand its item back within the hour, not the week.
+const DefaultTTL = 30 * time.Minute
+
+// Lease is who is doing an item, and until when.
+type Lease struct {
+	Holder  string
+	At      time.Time
+	Expires time.Time
+	// Woken marks a lease no event recorded: the item's last wait landed while
+	// its last owner was live, so it went straight back to them (D6).
+	Woken bool
+}
+
+type renewal struct{ at, expires time.Time }
+
+func (s *State) ttl() time.Duration {
+	if s.TTL > 0 {
+		return s.TTL
+	}
+	return DefaultTTL
+}
+
+// noteSeen records that an actor wrote at a moment. Kept sorted: `at` is a
+// wall clock and file order does not promise it ascends.
+func (s *State) noteSeen(actor string, at time.Time) {
+	if actor == "" {
+		return
+	}
+	ts := s.seen[actor]
+	if n := len(ts); n == 0 || !at.Before(ts[n-1]) {
+		s.seen[actor] = append(ts, at)
+		return
+	}
+	i := sort.Search(len(ts), func(i int) bool { return ts[i].After(at) })
+	ts = append(ts, time.Time{})
+	copy(ts[i+1:], ts[i:])
+	ts[i] = at
+	s.seen[actor] = ts
+}
+
+func (s *State) noteRenewal(actor string, r renewal) {
+	rs := s.renewals[actor]
+	if n := len(rs); n == 0 || !r.at.Before(rs[n-1].at) {
+		s.renewals[actor] = append(rs, r)
+		return
+	}
+	i := sort.Search(len(rs), func(i int) bool { return rs[i].at.After(r.at) })
+	rs = append(rs, renewal{})
+	copy(rs[i+1:], rs[i:])
+	rs[i] = r
+	s.renewals[actor] = rs
+}
+
+// LastSeen returns the latest write by an actor at or before t.
+func (s *State) LastSeen(actor string, t time.Time) (time.Time, bool) {
+	ts := s.seen[actor]
+	i := sort.Search(len(ts), func(i int) bool { return ts[i].After(t) })
+	if i == 0 {
+		return time.Time{}, false
+	}
+	return ts[i-1], true
+}
+
+// LiveAt reports whether an agent was live at t: it wrote within one TTL
+// before it. There is no daemon and no process table to ask, so the log is
+// the only evidence of life there is (D6).
+func (s *State) LiveAt(actor string, t time.Time) bool {
+	last, ok := s.LastSeen(actor, t)
+	return ok && t.Sub(last) < s.ttl()
+}
+
+// IsUser reports whether an actor is a person rather than an agent session.
+func IsUser(actor string) bool { return strings.HasPrefix(actor, "user:") }
+
+// wakeTime is when an item's last wait landed: the latest moment a fact it was
+// already waiting on became true. ok is false when a wait is unmet, or when
+// nothing landed — the item has no waits, or every wait was added on a fact
+// that was true already. Such an item was never held up, so it has nobody to
+// go back to and is simply ready.
+func (s *State) wakeTime(it *Item, now time.Time) (t time.Time, ok bool) {
+	for _, w := range it.Waits {
+		var met time.Time
+		if n := ParseFact(w.Fact); n.Kind == KindTime {
+			if n.When.IsZero() || now.Before(n.When) {
+				return time.Time{}, false
+			}
+			met = n.When
+		} else if f := s.Facts[w.Fact]; f != nil {
+			met = f.At
+		} else {
+			return time.Time{}, false
+		}
+		if met.Before(w.At) {
+			continue
+		}
+		if !ok || met.After(t) {
+			t, ok = met, true
+		}
+	}
+	return t, ok
+}
+
+// LeaseOf returns the live lease on an item at now, or nil. Expiry is computed
+// here, on read: nothing sweeps, and an expired lease is simply not returned
+// (D2). An item with an unmet wait never has one.
+func (s *State) LeaseOf(it *Item, now time.Time) *Lease {
+	if it.Mark != "" || len(s.Unmet(it, now)) > 0 {
+		return nil
+	}
+	l := it.lease
+	if l == nil {
+		// D6: the last wait landed, nobody has taken or released the item
+		// since, and its last owner was live at that moment.
+		t, ok := s.wakeTime(it, now)
+		if !ok || !t.After(it.leaseEventAt) || it.Owner == "" || IsUser(it.Owner) || !s.LiveAt(it.Owner, t) {
+			return nil
+		}
+		l = &Lease{Holder: it.Owner, At: t, Expires: t.Add(s.ttl()), Woken: true}
+	}
+	out := *l
+	// Every renewal the holder wrote while the lease was live extends it.
+	rs := s.renewals[out.Holder]
+	i := sort.Search(len(rs), func(i int) bool { return !rs[i].at.Before(out.At) })
+	for ; i < len(rs) && !rs[i].at.After(out.Expires); i++ {
+		if rs[i].expires.After(out.Expires) {
+			out.Expires = rs[i].expires
+		}
+	}
+	if !out.Expires.After(now) {
+		return nil
+	}
+	return &out
+}
+
+func (s *State) setOwner(it *Item, owner string) {
+	if it.Owner == owner {
+		return
+	}
+	it.Owner = owner
+	s.owned[owner] = append(s.owned[owner], it.ID)
+}
+
+// OwnedBy returns the open items whose last owner is the actor, in file order.
+func (s *State) OwnedBy(actor string) []*Item {
+	var out []*Item
+	seen := map[string]bool{}
+	for _, id := range s.owned[actor] {
+		if it := s.Items[id]; it != nil && it.Owner == actor && it.Mark == "" && !seen[id] {
+			seen[id] = true
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (s *State) applyLease(e event.Event, at time.Time) {
+	switch e.Kind() {
+	case KindLeaseTake:
+		it := s.Items[e.Str("item")]
+		if it == nil || it.Mark != "" {
+			return
+		}
+		expires, err := time.Parse(time.RFC3339, e.Str("expires"))
+		if err != nil {
+			return
+		}
+		holder := e.Str("holder")
+		it.lease = &Lease{Holder: holder, At: at, Expires: expires}
+		it.leaseEventAt = at
+		s.setOwner(it, holder)
+	case KindLeaseRelease:
+		it := s.Items[e.Str("item")]
+		if it == nil || it.Mark != "" {
+			return
+		}
+		it.lease = nil
+		it.leaseEventAt = at
+	case KindAgentSeen:
+		if expires, err := time.Parse(time.RFC3339, e.Str("expires")); err == nil {
+			s.noteRenewal(e.Str("by"), renewal{at: at, expires: expires})
+		}
+	case KindAgentAdopt:
+		from, to := e.Str("from"), e.Str("to")
+		if from == "" || to == "" || from == to {
+			return
+		}
+		// A session that cleared its context is a new agent (D7). Adoption
+		// hands it what the old one owned: live leases carry over with the
+		// time they had left, and waiting items will wake to the new owner.
+		for _, it := range s.OwnedBy(from) {
+			if l := s.LeaseOf(it, at); l != nil {
+				it.lease = &Lease{Holder: to, At: at, Expires: l.Expires}
+				it.leaseEventAt = at
+			}
+			s.setOwner(it, to)
+		}
+	}
+}
+
+// LeaseTake builds an unsealed lease.take. expires is absolute, so staleness is
+// a property of the record and not of the reader's configuration.
+func LeaseTake(item, holder string, at, expires time.Time) event.Event {
+	e := event.New(KindLeaseTake, holder, event.SourceAsserted, at)
+	e["item"] = item
+	e["holder"] = holder
+	e["expires"] = expires.Format(time.RFC3339Nano)
+	return e
+}
+
+// LeaseRelease builds an unsealed lease.release.
+func LeaseRelease(item, actor string, at time.Time) event.Event {
+	e := event.New(KindLeaseRelease, actor, event.SourceAsserted, at)
+	e["item"] = item
+	return e
+}
+
+// AgentSeen builds an unsealed agent.seen: the actor was here, and whatever
+// leases it holds run until expires.
+func AgentSeen(actor string, at, expires time.Time) event.Event {
+	e := event.New(KindAgentSeen, actor, event.SourceAsserted, at)
+	e["expires"] = expires.Format(time.RFC3339Nano)
+	return e
+}
+
+// AgentAdopt builds an unsealed agent.adopt, asserted by the adopting agent.
+func AgentAdopt(from, to string, at time.Time) event.Event {
+	e := event.New(KindAgentAdopt, to, event.SourceAsserted, at)
+	e["from"] = from
+	e["to"] = to
+	return e
+}

@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mparrett/weft/internal/actor"
 	"github.com/mparrett/weft/internal/ns"
+	"github.com/mparrett/weft/internal/weave"
 )
 
 // resolveHome returns weave's store directory and the rule that chose it.
@@ -68,6 +70,26 @@ func resolveActor(dir string) (name, source string) {
 	return "user:" + h, "handle (" + src + ")"
 }
 
+// resolveTTL returns the lease length: $WEAVE_TTL, else ttl= in the config,
+// else the default. An unparseable or non-positive value is ignored rather
+// than fatal; `wv env` shows what was used.
+func resolveTTL(dir string) time.Duration {
+	for _, v := range []string{os.Getenv("WEAVE_TTL"), actor.ConfigValue(dir, "ttl")} {
+		if d, err := time.ParseDuration(strings.TrimSpace(v)); err == nil && d > 0 {
+			return d
+		}
+	}
+	return weave.DefaultTTL
+}
+
+// resolveWorkstream returns the caller's workstream, "" for none.
+func resolveWorkstream(flag string) string {
+	if w := strings.TrimSpace(flag); w != "" {
+		return w
+	}
+	return strings.TrimSpace(os.Getenv("WEAVE_WORKSTREAM"))
+}
+
 // resolveNS returns the repo an item is registered under: $WEAVE_NS, else
 // weft's own resolution (config mapping, then the git remote).
 func resolveNS(dir string) (name, source string) {
@@ -110,6 +132,7 @@ func cmdEnv(e *env, args []string) int {
 			"actor": who, "actor_from": whoSrc,
 			"handle": handle, "handle_from": handleSrc,
 			"ns": space, "ns_from": spaceSrc,
+			"workstream": resolveWorkstream(""), "ttl": resolveTTL(dir).String(),
 		})
 		return exitOK
 	}
@@ -126,5 +149,9 @@ func cmdEnv(e *env, args []string) int {
 	row("actor", who, whoSrc)
 	row("handle", handle, handleSrc)
 	row("ns", space, spaceSrc)
+	if w := resolveWorkstream(""); w != "" {
+		row("workstream", w, "WEAVE_WORKSTREAM")
+	}
+	row("ttl", resolveTTL(dir).String(), "")
 	return exitOK
 }

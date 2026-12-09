@@ -1,4 +1,5 @@
-bf07230  done       push the retry fix  [acme/api]
-ff0861d  waiting    update the docs  [acme/api]  <- time:2026-03-02T00:00:00Z
-8190e22  waiting    untitled scrap  [acme/api]  <- user:alex:triage-8190e220
-6ad6dfe  cancelled  abandoned idea  [acme/web]
+67346be  done       push the retry fix  [acme/api]
+e22d236  waiting    update the docs  [acme/api]  <- time:2026-03-02T00:00:00Z
+2f74a79  waiting    untitled scrap  [acme/api]  <- user:alex:triage-2f74a79f
+64a83ef  cancelled  abandoned idea  [acme/web]
+03b15ff  doing      in flight  [acme/api]  @ claude:s1 until 2026-03-01T12:30:16Z
