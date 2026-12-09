@@ -373,6 +373,25 @@ func TestConcurrentRegister(t *testing.T) {
 	}
 }
 
+// The same race without the luck: a clock that does not move between two
+// registers of one title. The ids would hash alike and the fold would drop the
+// second, so register has to notice under the lock.
+func TestRegisterTwiceInOneClockTick(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.now = func() time.Time { return t0 }
+	a := r.id("same title")
+	b := r.id("same title")
+	c := r.id("same title", "--triage")
+	d := r.id("same title", "--triage")
+	if a == b || c == d {
+		t.Fatalf("two registers in one tick share an id: %s %s / %s %s", a, b, c, d)
+	}
+	if out := r.ok("ls"); strings.Count(out, "\n") != 4 {
+		t.Errorf("want 4 items:\n%s", out)
+	}
+}
+
 // D9: shared code, separate data. A full wv session leaves weft's store alone,
 // including when WEFT_HOME is the only store variable set to something real.
 func TestWeftStoreIsUntouched(t *testing.T) {

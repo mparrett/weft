@@ -100,7 +100,8 @@ expected failure in use; `wv orphans` is the guard.
 | D7 `wv adopt` (the session-start hook that suggests it is not part of this repo) | built |
 | D12 `wv next`, scoped to repo and workstream | built |
 | D3 `wv register` (the agent snippet is not written yet) | partly |
-| D5, D10 `mine`, `waiting`, `who`, `orphans` | not yet |
+| D5 `wv waiting`: a user's unmet facts, ranked | built |
+| D10 `mine`, `who`, `orphans`; producers derived (no adapter yet, so a world fact with no maker is an orphan) | built |
 | D11 GitHub adapter | not yet |
 | D13 board | not yet |
 
@@ -123,8 +124,9 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 | `agent.seen` | `expires` | The actor was here: every lease of theirs that was live at `at` now runs to `expires`. |
 | `agent.adopt` | `from`, `to` | Open items owned by `from` are owned by `to`; live leases move with the expiry they had. |
 
-`item.add` may carry `lease_expires` (`wv register --take`), which registers the
-item already taken by its owner.
+`item.add` also carries `ttl`, the registrant's lease length in whole seconds
+(§3.1), and may carry `lease_expires` (`wv register --take`), which registers
+the item already taken by its owner.
 
 Rules the fold keeps:
 
@@ -145,8 +147,10 @@ Rules the fold keeps:
 
 None of this is stored; each read derives it at its own now.
 
-- **TTL.** `$WEAVE_TTL`, else `ttl=` in the config, else 30m. It is the length
-  of a lease and the liveness window.
+- **TTL.** `$WEAVE_TTL`, else `ttl=` in the config, else 30m. It is the
+  writer's: it sets the expiry a `lease.take` or `agent.seen` records, and the
+  `ttl` an `item.add` records. No read uses the reader's TTL, so two readers
+  of one log derive the same state.
 - **Expiry.** A lease is live until its `expires`, extended by each
   `agent.seen` its holder wrote while it was still live. A renewal written
   after expiry revives nothing. An expired lease leaves the item ready, owned
@@ -154,22 +158,24 @@ None of this is stored; each read derives it at its own now.
 - **Renewal.** Every `wv` command except `env` first checks whether the caller
   is due an `agent.seen`: a lease of theirs was last extended more than a
   sixth of a TTL ago, or they are an agent that owns a waiting item and has
-  written nothing for that long. Inside that window calls append nothing,
+  written nothing for a sixth of that item's TTL (the shortest, if it owns
+  several). Inside that window calls append nothing,
   however many. So a holder keeps its lease as long as it never goes more than
   five sixths of a TTL between calls.
 - **Live.** An agent is live at a moment if it wrote any event within one TTL
-  before it. The log is the only evidence; nothing asks the process table.
+  before it, the TTL being the one on the item in question. The log is the
+  only evidence; nothing asks the process table.
 - **Wake (D6).** An item's wake time is the latest moment a fact it was
   already waiting on became true. If nobody has taken or released the item
   since, and its owner is an agent that was live at the wake time, the item is
-  *doing* for that owner, on a lease that runs one TTL from the wake time and
-  is renewed like any other. Otherwise it is ready. No event records a wake.
+  *doing* for that owner, on a lease that runs one TTL (the item's) from the
+  wake time and is renewed like any other. Otherwise it is ready. No event records a wake.
   A wait added on a fact that was already true never held the item up, so it
   does not wake anything. A person is never woken into a lease.
 
-Two readers with different TTLs can disagree about a woken lease, because it
-has no event to carry an expiry. A taken lease does not have this problem: its
-`expires` is absolute.
+A woken lease has no event to carry an expiry, which is why `item.add`
+records the registrant's `ttl` (whole seconds): the woken lease's length and
+its liveness window both come from there. An `item.add` without one uses 30m.
 
 `wv register --triage` writes its `item.add` and the triage `item.wait` as one
 batch under `docs/EVENTS.md` §5.5 framing: the triage fact carries the item's
@@ -193,6 +199,10 @@ wv take <item> [--ttl duration]
 wv release <item>
 wv next [--peek] [--ns repo] [--workstream name]
 wv adopt <old-session-id>
+wv mine
+wv waiting [--on handle]
+wv who <fact>
+wv orphans
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -214,6 +224,23 @@ wv env
 - `adopt` takes a session id (`claude:` is assumed) or a full actor name, and
   prints the adopted items with their open asks. Adopting an agent that owns
   nothing writes nothing.
+- `mine` lists the caller's open items: doing, then ready, then waiting, each
+  waiting item with who can make each of its unmet facts true. It is where an
+  agent sees that something woke.
+- `waiting` lists the unmet `user:<handle>:` facts for the caller's handle
+  (`--on` for another), with their waiters and asks. The order is by
+  *releases* — the number of waiters for which the fact is the only unmet
+  wait — then by the age of the oldest wait. A fact with many waiters that
+  each wait on something else as well ranks below one that frees a single
+  item, because answering it moves nothing yet.
+- `who <fact>` prints who can make the fact true and who is waiting on it. The
+  producers are derived at read time, in this order: the holder of each open
+  item that makes the fact (whoever is doing it, else its last owner); the
+  user, for a `user:` fact; an adapter; the clock, for a `time:` fact. For a
+  fact that is already true it prints how it became true. A fact nothing has
+  mentioned is not an error.
+- `orphans` lists the unmet, waited-on facts with no producer at all. It is
+  the guard against a waiter and a maker spelling one fact two ways.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.
 - `done` and `assert` print what they asserted and which items they woke.
@@ -227,5 +254,12 @@ else `actor=` in `<store>/config`, else `user:<handle>`. The handle is
 before the configured actor so that an operator's config does not relabel every
 session on the machine as the operator. The repo is `--ns`, else `$WEAVE_NS`,
 else weft's namespace resolution for the directory. `wv env` prints all of it
-and the rule that chose each. The caller's workstream is `--workstream`, else
+and the rule that chose each.
+
+`notify=<command>` in `<store>/config` is run by `sh` once for each new wait on
+a `user:` fact that is not yet true, after the write has committed. It gets
+`WEAVE_NOTIFY_HANDLE`, `_FACT`, `_ASK`, `_ITEM`, `_TITLE` and `_HOLDER` in its
+environment; nothing from the log is spliced into the command line. It has five
+seconds, after which everything it started is killed; its output goes to stderr, and its failure is reported there without
+changing the exit code. Unset by default. The caller's workstream is `--workstream`, else
 `$WEAVE_WORKSTREAM`; `wv` never asks another tool for it.

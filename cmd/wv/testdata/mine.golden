@@ -1,0 +1,8 @@
+4f86ce3  doing      in flight  [acme/api]  @ claude:s1 until 2026-03-01T12:30:16Z
+cc9445e  waiting    update the docs  [acme/api]  <- time:2026-03-02T00:00:00Z
+    time:2026-03-02T00:00:00Z  can be made true by the clock
+1520b30  waiting    untitled scrap  [acme/api]  <- user:alex:triage-1520b30d
+    user:alex:triage-1520b30d  can be made true by user:alex
+68b59a6  waiting    ship v2  [acme/api]  <- user:alex:approve-v2, schema:v2-merged
+    user:alex:approve-v2  can be made true by user:alex
+    schema:v2-merged  can be made true by nobody (orphan: see wv orphans)

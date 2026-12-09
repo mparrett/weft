@@ -1,0 +1,6 @@
+user:alex:triage-1520b30d  releases 1 of 1 waiting, since 2026-03-01T12:00:08Z
+    1520b30  untitled scrap  [acme/api]  held by claude:s1
+        ask: what is this?
+user:alex:approve-v2  releases 0 of 1 waiting, since 2026-03-01T12:00:23Z
+    68b59a6  ship v2  [acme/api]  held by claude:s1  (+1 other waits)
+        ask: ok to ship?

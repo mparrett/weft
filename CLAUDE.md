@@ -178,6 +178,13 @@ A second binary, `cmd/wv`, lives here: items that wait on facts
 - **`env.touch` runs before every command and must never change its outcome**
   (`cmd/wv/lease.go`). It renews the caller's leases, throttled to a sixth of a TTL;
   dropping the throttle makes every read a write. `wv env` is exempt.
+- **No read may depend on the reader's configuration.** A woken lease takes
+  its length from the `ttl` its `item.add` recorded, not from `$WEAVE_TTL`;
+  `env.ttl` only ever reaches the log. Two readers of one log disagreeing on
+  state is the failure, and `TestReadersWithDifferentTTLsAgree` pins it.
+- **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
+  Splicing a title or an ask into the command line is shell injection by
+  whoever registers an item.
 - **A relayed `user:` fact is marked in `factProvenance` and nowhere else**
   (`cmd/wv/read.go`). A new view that prints a settled fact without going
   through it shows an agent's relay as the user's own approval.

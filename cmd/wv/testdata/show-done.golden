@@ -1,4 +1,4 @@
-67346be  push the retry fix
+60ba0f9  push the retry fix
   state       done
   ns          acme/api
   workstream  auth
@@ -8,4 +8,4 @@
   waits
     [x] user:alex:approve-push  asserted FOR user alex by claude:s1 (relayed, not asserted by alex) at 2026-03-01T12:00:19Z
   makes
-    pr:acme/api#212:fixes-pushed  made by item 67346be, done by claude:s1 at 2026-03-01T12:00:21Z
+    pr:acme/api#212:fixes-pushed  made by item 60ba0f9, done by claude:s1 at 2026-03-01T12:00:21Z

@@ -47,7 +47,9 @@ type env struct {
 	stdout io.Writer
 	stderr io.Writer
 	now    func() time.Time
-	// ttl is the lease length and liveness window every fold derives with.
+	// ttl is the caller's lease length. It only ever reaches the log — as a
+	// taken lease's expiry, a renewal's, or an item's recorded ttl — and never
+	// a read: two readers of one log must derive the same state.
 	ttl time.Duration
 }
 
@@ -64,6 +66,10 @@ func init() {
 		"release":  {"stop doing an item; it goes back to ready and remembers you", cmdRelease},
 		"next":     {"take the next ready item in your repo and workstream", cmdNext},
 		"adopt":    {"take over what an earlier session of yours owned", cmdAdopt},
+		"mine":     {"what you are doing, what is ready for you, what you wait on", cmdMine},
+		"waiting":  {"what is waiting on you: your unmet facts, most-releasing first", cmdWaiting},
+		"who":      {"who can make a fact true, and who is waiting on it", cmdWho},
+		"orphans":  {"waited-on facts that nobody can make true", cmdOrphans},
 		"ls":       {"list items with their derived state", cmdLs},
 		"show":     {"print one item: its waits, asks and the facts it makes", cmdShow},
 		"env":      {"print the store, actor, handle and namespace in use, and why", cmdEnv},
@@ -195,7 +201,6 @@ func openStore() (*store.Store, string, error) {
 // foldState reads the whole log into a State.
 func (e *env) foldState(fold func(func(event.Event) error) error) (*weave.State, error) {
 	st := weave.New()
-	st.TTL = e.ttl
 	return st, fold(st.Apply)
 }
 
