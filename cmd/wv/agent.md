@@ -34,7 +34,7 @@ it waits on the operator saying what it is. `--take` starts you on it now.
 
 | Shape | Example | Who makes it true |
 |---|---|---|
-| `user:<handle>:<what>` | `user:alex:approve-push` | that person, with `wv assert` |
+| `user:<handle>:<what>` | `user:alex:approve-push` | that person, with `wv answer` |
 | `time:<date or timestamp>` | `time:2026-06-01` | the clock; nobody asserts it |
 | `<ref>:<predicate>` on a GitHub ref | `pr:acme/api#212:merged` | `wv`, by looking at GitHub |
 | anything else | `migration:written` | the item that `--make`s it, when it is done |
@@ -73,9 +73,26 @@ wv done <id>                 # finished: asserts every fact the item makes
 wv cancel <id>               # not doing it after all; asserts nothing
 ```
 
-Doing an item is a **lease**, 30 minutes by default. Every `wv` command you
-run renews it, so an agent that keeps working keeps its items; one that dies
-loses them to *ready*, where someone else can pick them up. Nothing locks.
+Doing an item is a **lease**, and the default is short: 30 minutes. Every
+`wv` command you run renews it for its own length again, so an agent that
+keeps calling `wv` keeps its items; one that dies, or goes half an hour
+without a `wv` call, loses them to *ready*, where someone else can pick them
+up. For a long job with no reason to call `wv` along the way, take it for
+longer: `wv take <id> --ttl 2h`. Nothing locks.
+
+**A `time:` wait runs nothing.** When the time comes the item becomes ready,
+or comes back to you if you are live, and that is all. Nothing executes at
+that time; someone still has to see the item and do it.
+
+To stop waiting on something, or wait on something else instead:
+
+```
+wv unwait <id> user:alex:pick-a-name                     # withdraw the question
+wv wait <id> time:2026-06-01                             # and wait on a date instead
+```
+
+`wv unwait` drops one wait; if it was the last thing holding the item, the
+item wakes. Only the item's owner or a person may drop its waits.
 
 `wv done` is how you assert your own work: the facts the item makes become
 true and everything waiting on them wakes. Use `wv assert <fact>` only for a
@@ -84,9 +101,29 @@ fact no item makes.
 **Subagents never take leases.** A subagent shares its parent's session id, so
 `wv` cannot tell the two apart. The parent takes, releases and finishes items.
 
+## Answers: yes, yes with words, and no
+
+A fact you wait on is a question, and it can come back three ways. `wv mine`
+and `wv show <id>` print the answer under the item.
+
+```
+wv answer user:alex:pick-a-name "bar, and rename the flag too"   # yes, with what was said
+wv answer user:alex:approve-push --no "not until the audit is done"   # no, with why
+wv assert user:alex:approve-push                                 # a bare yes
+```
+
+- **Yes** makes the fact true, and your item wakes. If words came with it,
+  read them: they are part of the answer.
+- **No** (`--no`) is a **decline**. The fact is **not** true and your item
+  wakes anyway, marked `!! declined`, with the reason. **A woken item with a
+  declined wait was not approved. Do not do the thing you asked about.** Read
+  the reason and decide: `wv cancel <id>`, ask again with
+  `wv wait <id> <fact> --ask "..."`, or `wv unwait` it and wait on something
+  else.
+
 ## Facts that belong to a person
 
-A `user:<handle>:` fact is that person's to assert. You may not assert one to
+A `user:<handle>:` fact is that person's to answer. You may not answer one to
 unblock yourself.
 
 ```
@@ -96,7 +133,8 @@ wv assert user:alex:approve-push --for-user
 **Use `--for-user` only when the user, in this conversation, told you to assert
 that fact. Never use it to unblock your own work.** It is recorded as your
 relay, not as their approval, and it is shown that way everywhere the fact
-appears. Without the flag, the assertion is refused.
+appears. Without the flag, the assertion is refused. The same holds for
+`wv answer`, yes or no.
 
 ## Seeing the whole picture
 

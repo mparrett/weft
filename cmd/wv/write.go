@@ -234,7 +234,9 @@ func cmdWait(e *env, args []string) int {
 			return nil, reject("item %s is %s; a closed item cannot wait", it.ID[:8], it.Mark)
 		}
 		for _, w := range it.Waits {
-			if w.Fact == fact {
+			// Waiting again on a fact that was declined asks it again; any
+			// other repeat changes nothing.
+			if w.Fact == fact && (w.Declined == nil || st.Met(fact, now)) {
 				already = true
 				return nil, nil
 			}
@@ -340,63 +342,190 @@ func cmdMark(kind string) func(*env, []string) int {
 	}
 }
 
-func cmdAssert(e *env, args []string) int {
-	fs := flag.NewFlagSet("assert", flag.ContinueOnError)
-	forUser := fs.Bool("for-user", false, "assert a user: fact on that user's behalf; only when they told you to, in this conversation")
+// cmdAnswer is `assert` and `answer`. Both make a fact true; `answer` can
+// carry what was said along with the yes, and with --no it says no instead.
+//
+// A no is not an assertion of anything. The fact stays not true, so nothing
+// that checks the fact can take a decline for approval; the items that were
+// waiting on it stop waiting and go back to their owners, who decide whether
+// to cancel, ask again or wait on something else.
+func cmdAnswer(name string) func(*env, []string) int {
+	return func(e *env, args []string) int {
+		fs := flag.NewFlagSet(name, flag.ContinueOnError)
+		forUser := fs.Bool("for-user", false, "answer a user: fact on that user's behalf; only when they told you to, in this conversation")
+		asJSON := fs.Bool("json", false, "machine-readable output")
+		no := false
+		usage := "usage: wv assert <fact> [--for-user]"
+		if name == "answer" {
+			fs.BoolVar(&no, "no", false, "decline: the fact stays not true, and its waiters go back to their owners")
+			usage = `usage: wv answer <fact> ["<text>"] [--no] [--for-user]`
+		}
+		if code, ok := parseFlags(e, fs, args); !ok {
+			return code
+		}
+		maxArgs := 1
+		if name == "answer" {
+			maxArgs = 2
+		}
+		if fs.NArg() < 1 || fs.NArg() > maxArgs {
+			fmt.Fprintln(e.stderr, usage)
+			return exitUsage
+		}
+		fact, text := strings.TrimSpace(fs.Arg(0)), strings.TrimSpace(fs.Arg(1))
+		if no && text == "" {
+			fmt.Fprintln(e.stderr, `wv answer --no needs the reason: wv answer <fact> --no "<text>". Whoever asked has only that to go on`)
+			return exitUsage
+		}
+		if err := weave.ValidateFact(fact); err != nil {
+			return fail(e, exitRejected, *asJSON, err)
+		}
+		s, dir, err := openStore()
+		if err != nil {
+			return fail(e, exitStore, *asJSON, err)
+		}
+		by, _ := resolveActor(dir)
+
+		parsed := weave.ParseFact(fact)
+		proxyFor := ""
+		switch {
+		case parsed.Kind == weave.KindTime:
+			return fail(e, exitRejected, *asJSON, reject("%s is true by the clock and cannot be asserted", fact))
+		case parsed.Kind != weave.KindUser:
+			if *forUser {
+				fmt.Fprintf(e.stderr, "wv %s: --for-user applies only to user:<handle>:<predicate> facts, and %s is not one\n", name, fact)
+				return exitUsage
+			}
+		case by == "user:"+parsed.Handle:
+			// The user answering their own fact: no flag needed, no marker
+			// written, even if the flag was passed.
+		case !*forUser:
+			return fail(e, exitRejected, *asJSON, reject(
+				"%s is %s's to assert, and you are %s. If %s told you to assert it, in this conversation, pass --for-user; it is recorded as asserted on their behalf",
+				fact, parsed.Handle, by, parsed.Handle))
+		default:
+			proxyFor = parsed.Handle
+		}
+
+		now := e.now()
+		var st *weave.State
+		var before map[string]string
+		already := false
+		err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+			var err error
+			if st, err = e.foldState(fold); err != nil {
+				return nil, err
+			}
+			before = states(st, now)
+			var ev event.Event
+			switch {
+			case no && st.Facts[fact] != nil:
+				return nil, reject("%s is already true (%s); a fact is never taken back", fact, unpainted(factProvenance(st, st.Facts[fact], idWidth(st))))
+			case no:
+				// A no answers the waits that are open now. With none, there
+				// is no question on the table and nothing to record.
+				if len(st.PendingFact(fact, now).Waiters) == 0 {
+					already = true
+					return nil, nil
+				}
+				ev = weave.FactDecline(fact, proxyFor, text, by, now)
+			case st.Facts[fact] != nil:
+				already = true
+				return nil, nil
+			default:
+				ev = weave.FactAssert(fact, proxyFor, text, by, now)
+			}
+			if err := ev.Seal(); err != nil {
+				return nil, err
+			}
+			_ = st.Apply(ev)
+			return []event.Event{ev}, nil
+		})
+		if err != nil {
+			return fail(e, codeFor(err), *asJSON, err)
+		}
+		f := st.Facts[fact]
+		if *asJSON {
+			printJSON(e, struct {
+				Fact     factJSON     `json:"fact"`
+				Asserted bool         `json:"asserted"`
+				Declined *declineJSON `json:"declined,omitempty"`
+				Woken    []itemJSON   `json:"woken"`
+			}{factToJSON(fact, f), !no && !already, declineToJSON(st.Declined[fact]), wokenJSON(st, before, now)})
+			return exitOK
+		}
+		width := idWidth(st)
+		switch {
+		case no && already:
+			fmt.Fprintf(e.stderr, "wv: nothing is waiting on %s; nothing written\n", fact)
+			return exitOK
+		case no:
+			fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), declineText(st.Declined[fact]))
+		case already:
+			fmt.Fprintf(e.stderr, "wv: already true; nothing written\n")
+			fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), factProvenance(st, f, width))
+			return exitOK
+		default:
+			fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), factProvenance(st, f, width))
+			// `wv assert` is for facts no item makes (D4). An open maker is
+			// not an error, but the asserter should know someone's work was
+			// about to say this.
+			for _, m := range st.Makers(fact) {
+				fmt.Fprintf(e.stderr, "wv: note: item %s makes this fact; finishing it would have asserted it\n", short(m.ID, width))
+			}
+		}
+		printEffects(e, st, before, nil, width, now)
+		return exitOK
+	}
+}
+
+// cmdUnwait drops one wait from an item. It is how a question is withdrawn:
+// swapping one wait for another is unwait, then wait.
+func cmdUnwait(e *env, args []string) int {
+	fs := flag.NewFlagSet("unwait", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	if code, ok := parseFlags(e, fs, args); !ok {
 		return code
 	}
-	if fs.NArg() != 1 {
-		fmt.Fprintln(e.stderr, "usage: wv assert <fact> [--for-user]")
+	if fs.NArg() != 2 {
+		fmt.Fprintln(e.stderr, "usage: wv unwait <item> <fact>")
 		return exitUsage
 	}
-	fact := strings.TrimSpace(fs.Arg(0))
-	if err := weave.ValidateFact(fact); err != nil {
-		return fail(e, exitRejected, *asJSON, err)
-	}
+	fact := strings.TrimSpace(fs.Arg(1))
 	s, dir, err := openStore()
 	if err != nil {
 		return fail(e, exitStore, *asJSON, err)
 	}
 	by, _ := resolveActor(dir)
-
-	name := weave.ParseFact(fact)
-	proxyFor := ""
-	switch {
-	case name.Kind == weave.KindTime:
-		return fail(e, exitRejected, *asJSON, reject("%s is true by the clock and cannot be asserted", fact))
-	case name.Kind != weave.KindUser:
-		if *forUser {
-			fmt.Fprintf(e.stderr, "wv assert: --for-user applies only to user:<handle>:<predicate> facts, and %s is not one\n", fact)
-			return exitUsage
-		}
-	case by == "user:"+name.Handle:
-		// The user asserting their own fact: no flag needed, no marker written,
-		// even if the flag was passed.
-	case !*forUser:
-		return fail(e, exitRejected, *asJSON, reject(
-			"%s is %s's to assert, and you are %s. If %s told you to assert it, in this conversation, pass --for-user; it is recorded as asserted on their behalf",
-			fact, name.Handle, by, name.Handle))
-	default:
-		proxyFor = name.Handle
-	}
-
 	now := e.now()
+
 	var st *weave.State
-	var before map[string]string
-	already := false
+	var it *weave.Item
+	absent := false
 	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
 		var err error
 		if st, err = e.foldState(fold); err != nil {
 			return nil, err
 		}
-		if st.Facts[fact] != nil {
-			already = true
+		if it, err = st.Resolve(fs.Arg(0)); err != nil {
+			return nil, err
+		}
+		if it.Mark != "" {
+			return nil, reject("item %s is %s; its waits are history", it.ID[:8], it.Mark)
+		}
+		// The owner decides what its item waits on; a person may, as the
+		// operator. Anyone else dropping a wait would be unblocking work
+		// that is not theirs.
+		if by != it.Owner && !weave.IsUser(by) {
+			return nil, reject("item %s is %s's; only its owner or a person may drop one of its waits, and you are %s", it.ID[:8], it.Owner, by)
+		}
+		absent = true
+		for _, w := range it.Waits {
+			absent = absent && w.Fact != fact
+		}
+		if absent {
 			return nil, nil
 		}
-		before = states(st, now)
-		ev := weave.FactAssert(fact, proxyFor, by, now)
+		ev := weave.ItemUnwait(it.ID, fact, by, now)
 		if err := ev.Seal(); err != nil {
 			return nil, err
 		}
@@ -406,27 +535,9 @@ func cmdAssert(e *env, args []string) int {
 	if err != nil {
 		return fail(e, codeFor(err), *asJSON, err)
 	}
-	f := st.Facts[fact]
-	if *asJSON {
-		printJSON(e, struct {
-			Fact     factJSON   `json:"fact"`
-			Asserted bool       `json:"asserted"`
-			Woken    []itemJSON `json:"woken"`
-		}{factToJSON(fact, f), !already, wokenJSON(st, before, now)})
-		return exitOK
+	if absent && !*asJSON {
+		fmt.Fprintf(e.stderr, "wv: item %s does not wait on %s; nothing written\n", short(it.ID, idWidth(st)), fact)
 	}
-	width := idWidth(st)
-	if already {
-		fmt.Fprintf(e.stderr, "wv: already true; nothing written\n")
-		fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), factProvenance(st, f, width))
-		return exitOK
-	}
-	fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), factProvenance(st, f, width))
-	// `wv assert` is for facts no item makes (D4). An open maker is not an
-	// error, but the asserter should know someone's work was about to say this.
-	for _, m := range st.Makers(fact) {
-		fmt.Fprintf(e.stderr, "wv: note: item %s makes this fact; finishing it would have asserted it\n", short(m.ID, width))
-	}
-	printEffects(e, st, before, nil, width, now)
+	printItem(e, st, it, idWidth(st), *asJSON)
 	return exitOK
 }

@@ -22,6 +22,11 @@ const (
 	KindItemDone   = "item.done"
 	KindItemCancel = "item.cancel"
 	KindFactAssert = "fact.assert"
+	// KindFactDecline answers a fact "no": it stays not true, and the items
+	// that were waiting on it stop waiting and go back to their owners.
+	KindFactDecline = "fact.decline"
+	// KindItemUnwait drops one wait from an item.
+	KindItemUnwait = "item.unwait"
 	// KindFactObserve records what an adapter saw of a fact (D11).
 	KindFactObserve = "fact.observe"
 )
@@ -43,6 +48,22 @@ type Wait struct {
 	Ask  string
 	At   time.Time
 	By   string
+	// Declined is set when whoever could make the fact true said no to this
+	// wait. The fact is still not true; the wait just no longer holds the
+	// item, which goes back to its owner to decide what to do instead.
+	Declined *Decline
+}
+
+// Decline is a "no" to a fact: who said it, when, and what they said.
+type Decline struct {
+	Fact string
+	At   time.Time
+	By   string
+	// ForUser marks a `user:` fact declined on that user's behalf, as it does
+	// on an assertion.
+	ForUser string
+	Source  string
+	Text    string
 }
 
 // Item is a unit of work with at most one owner at a time.
@@ -81,6 +102,10 @@ type Item struct {
 	// or a wait added while it was held); a new lease clears it. An expiry
 	// has no event, so LeaseEnd works that one out at read time.
 	ended *LeaseEnd
+	// released is the latest moment a wait that was holding the item was
+	// dropped with `wv unwait`. The wait is gone from Waits, so this is the
+	// only record that something landed then.
+	released time.Time
 }
 
 // Fact is a settled fact: who made it true, when, and how they knew.
@@ -99,6 +124,8 @@ type Fact struct {
 	// Adapter is the adapter that observed the fact true, "" if a person or an
 	// item settled it. By is then whoever happened to be reading.
 	Adapter string
+	// Answer is what the asserter said along with "yes", "" if nothing.
+	Answer string
 }
 
 // Observation is the last thing an adapter saw of a fact: a dated cache of
@@ -126,6 +153,9 @@ type State struct {
 	Adapter func(FactName) string
 	// Observed is the latest observation of each fact an adapter has checked.
 	Observed map[string]*Observation
+	// Declined is the latest decline of each fact that is still not true.
+	// It makes nothing true and holds nothing: it is what `wv who` shows.
+	Declined map[string]*Decline
 
 	order    []string
 	seen     map[string][]time.Time
@@ -136,7 +166,7 @@ type State struct {
 // New returns an empty state.
 func New() *State {
 	return &State{
-		Items: map[string]*Item{}, Facts: map[string]*Fact{}, Observed: map[string]*Observation{},
+		Items: map[string]*Item{}, Facts: map[string]*Fact{}, Observed: map[string]*Observation{}, Declined: map[string]*Decline{},
 		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{},
 	}
 }
@@ -195,11 +225,63 @@ func (s *State) Apply(e event.Event) error {
 		// wake the item either, so ending the lease for it would drop work in
 		// progress into ready with its holder none the wiser.
 		fact := e.Str("fact")
+		// Waiting again on a fact that was declined asks it again: the old
+		// wait reopens as a new question. Anything else repeated is ignored.
+		if w := it.wait(fact); w != nil && w.Declined != nil && !s.Met(fact, at) {
+			s.noteEnd(it, at, EndedWaiting, e.Str("by"))
+			w.Declined, w.At, w.By = nil, at, e.Str("by")
+			if ask := e.Str("ask"); ask != "" {
+				w.Ask = ask
+			}
+			it.lease = nil
+			return nil
+		}
 		if !it.hasWait(fact) && !s.Met(fact, at) {
 			s.noteEnd(it, at, EndedWaiting, e.Str("by"))
 		}
 		if it.addWait(Wait{Fact: fact, Ask: e.Str("ask"), At: at, By: e.Str("by")}) && !s.Met(fact, at) {
 			it.lease = nil
+		}
+	case KindItemUnwait:
+		it := s.Items[e.Str("item")]
+		if it == nil || it.Mark != "" {
+			return nil
+		}
+		fact := e.Str("fact")
+		for i := range it.Waits {
+			if it.Waits[i].Fact != fact {
+				continue
+			}
+			// Dropping a wait that was holding the item is a landing, like
+			// the fact coming true: if nothing else holds it, it wakes.
+			if s.holds(&it.Waits[i], at) && at.After(it.released) {
+				it.released = at
+			}
+			it.Waits = append(it.Waits[:i], it.Waits[i+1:]...)
+			break
+		}
+	case KindFactDecline:
+		fact := e.Str("fact")
+		// A fact that is already true cannot be declined: facts are never
+		// taken back, and a "no" after the "yes" would be exactly that.
+		if fact == "" || s.Met(fact, at) {
+			return nil
+		}
+		d := &Decline{
+			Fact: fact, At: at, By: e.Str("by"), ForUser: e.Str("for_user"),
+			Source: e.Str("source"), Text: e.Str("text"),
+		}
+		s.Declined[fact] = d
+		// It answers the waits that exist now. One added later is a new
+		// question, and waits until someone answers that.
+		for _, id := range s.order {
+			it := s.Items[id]
+			if it.Mark != "" {
+				continue
+			}
+			if w := it.wait(fact); w != nil && w.Declined == nil {
+				w.Declined = d
+			}
 		}
 	case KindItemDone, KindItemCancel:
 		it := s.Items[e.Str("item")]
@@ -221,7 +303,7 @@ func (s *State) Apply(e event.Event) error {
 	case KindFactAssert:
 		s.settle(&Fact{
 			Name: e.Str("fact"), At: at, By: e.Str("by"),
-			Source: e.Str("source"), ForUser: e.Str("for_user"),
+			Source: e.Str("source"), ForUser: e.Str("for_user"), Answer: e.Str("answer"),
 		})
 	case KindFactObserve:
 		o := &Observation{
@@ -260,6 +342,22 @@ func (it *Item) hasWait(fact string) bool {
 	return false
 }
 
+// wait returns the item's wait on a fact, or nil.
+func (it *Item) wait(fact string) *Wait {
+	for i := range it.Waits {
+		if it.Waits[i].Fact == fact {
+			return &it.Waits[i]
+		}
+	}
+	return nil
+}
+
+// holds reports whether a wait is keeping its item waiting at now: the fact
+// is not true, and nobody has declined it.
+func (s *State) holds(w *Wait, now time.Time) bool {
+	return w.Declined == nil && !s.Met(w.Fact, now)
+}
+
 func (it *Item) addWait(w Wait) bool {
 	if w.Fact == "" {
 		return false
@@ -280,6 +378,9 @@ func (s *State) settle(f *Fact) {
 		return
 	}
 	s.Facts[f.Name] = f
+	// A yes after a no: the fact is true now, and the decline is history
+	// that stays on the waits it answered.
+	delete(s.Declined, f.Name)
 }
 
 // Ordered returns every item in file order, which is the canonical order.
@@ -303,12 +404,27 @@ func (s *State) Met(fact string, now time.Time) bool {
 	return s.Facts[fact] != nil
 }
 
-// Unmet returns the waits of an item that are not yet true, in the order they
-// were added.
+// Unmet returns the waits that are holding an item, in the order they were
+// added: the fact is not yet true and has not been declined. A declined wait
+// is not here, because it holds nothing; it is not met either, and Declines
+// is where to find it.
 func (s *State) Unmet(it *Item, now time.Time) []Wait {
 	var out []Wait
+	for i := range it.Waits {
+		if s.holds(&it.Waits[i], now) {
+			out = append(out, it.Waits[i])
+		}
+	}
+	return out
+}
+
+// Declines returns the item's waits that were answered "no" and whose fact
+// is still not true, in the order the waits were added. They are why a woken
+// item must not be read as approved.
+func (s *State) Declines(it *Item, now time.Time) []Wait {
+	var out []Wait
 	for _, w := range it.Waits {
-		if !s.Met(w.Fact, now) {
+		if w.Declined != nil && !s.Met(w.Fact, now) {
 			out = append(out, w)
 		}
 	}
@@ -466,15 +582,40 @@ func FactObserve(fact, adapter string, met, dead bool, detail, actor string, at 
 // FactAssert builds an unsealed fact.assert. A non-empty forUser marks a
 // `user:` fact asserted on that user's behalf, and is recorded as inferred:
 // the asserting actor did not decide it, it is relaying someone who did.
-func FactAssert(fact, forUser, actor string, at time.Time) event.Event {
+// answer is what they said along with the yes, and may be empty.
+func FactAssert(fact, forUser, answer, actor string, at time.Time) event.Event {
+	e := factAnswer(KindFactAssert, fact, forUser, actor, at)
+	if answer != "" {
+		e["answer"] = answer
+	}
+	return e
+}
+
+// FactDecline builds an unsealed fact.decline: a "no", with the reason. The
+// fact stays not true. forUser means what it does on FactAssert.
+func FactDecline(fact, forUser, text, actor string, at time.Time) event.Event {
+	e := factAnswer(KindFactDecline, fact, forUser, actor, at)
+	e["text"] = text
+	return e
+}
+
+func factAnswer(kind, fact, forUser, actor string, at time.Time) event.Event {
 	source := event.SourceAsserted
 	if forUser != "" {
 		source = event.SourceInferred
 	}
-	e := event.New(KindFactAssert, actor, source, at)
+	e := event.New(kind, actor, source, at)
 	e["fact"] = fact
 	if forUser != "" {
 		e["for_user"] = forUser
 	}
+	return e
+}
+
+// ItemUnwait builds an unsealed item.unwait.
+func ItemUnwait(item, fact, actor string, at time.Time) event.Event {
+	e := event.New(KindItemUnwait, actor, event.SourceAsserted, at)
+	e["item"] = item
+	e["fact"] = fact
 	return e
 }

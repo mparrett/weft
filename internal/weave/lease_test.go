@@ -26,7 +26,7 @@ func TestNoLeaseWithAnUnmetWait(t *testing.T) {
 			at = at.Add(time.Duration(rng.Intn(600)) * time.Second)
 			by := pick(actors)
 			var e event.Event
-			switch op := rng.Intn(9); {
+			switch op := rng.Intn(11); {
 			case op == 0 || len(ids) == 0:
 				var waits []Wait
 				for i := rng.Intn(3); i > 0; i-- {
@@ -40,7 +40,7 @@ func TestNoLeaseWithAnUnmetWait(t *testing.T) {
 			case op == 1:
 				e = ItemWait(pick(ids), Wait{Fact: pick(facts)}, by, at)
 			case op == 2:
-				e = FactAssert(pick(facts), "", by, at)
+				e = FactAssert(pick(facts), "", "", by, at)
 			case op == 3:
 				e = LeaseTake(pick(ids), by, at, at.Add(DefaultTTL))
 			case op == 4:
@@ -51,6 +51,10 @@ func TestNoLeaseWithAnUnmetWait(t *testing.T) {
 				e = AgentAdopt(pick(actors), by, at)
 			case op == 7:
 				e = ItemMark(KindItemDone, pick(ids), by, at)
+			case op == 9:
+				e = FactDecline(pick(facts), "", "no", by, at)
+			case op == 10:
+				e = ItemUnwait(pick(ids), pick(facts), by, at)
 			default:
 				e = ItemMark(KindItemCancel, pick(ids), by, at)
 			}
@@ -72,6 +76,18 @@ func TestNoLeaseWithAnUnmetWait(t *testing.T) {
 					}
 					if (state == StateDoing) != (l != nil) {
 						t.Fatalf("seed %d step %d: %q is %s with lease %v", seed, step, it.Title, state, l)
+					}
+					// A decline never makes anything true, and a declined wait
+					// is never also one that holds the item.
+					for _, w := range s.Declines(it, now) {
+						if s.Met(w.Fact, now) {
+							t.Fatalf("seed %d step %d: %q has a declined wait on a true fact", seed, step, it.Title)
+						}
+						for _, u := range s.Unmet(it, now) {
+							if u.Fact == w.Fact {
+								t.Fatalf("seed %d step %d: %q both waits on and was declined %s", seed, step, it.Title, w.Fact)
+							}
+						}
 					}
 					if l != nil && !l.Expires.After(now) {
 						t.Fatalf("seed %d step %d: %q returned an expired lease", seed, step, it.Title)
@@ -104,8 +120,8 @@ func TestALateRenewalDoesNotReviveALease(t *testing.T) {
 // those ascend.
 func TestLivenessToleratesOutOfOrderClocks(t *testing.T) {
 	s := New()
-	apply(t, s, FactAssert("f:late", "", "claude:a", t0.Add(time.Hour)))
-	apply(t, s, FactAssert("f:early", "", "claude:a", t0))
+	apply(t, s, FactAssert("f:late", "", "", "claude:a", t0.Add(time.Hour)))
+	apply(t, s, FactAssert("f:early", "", "", "claude:a", t0))
 	if !s.LiveAt("claude:a", t0.Add(10*time.Minute), DefaultTTL) {
 		t.Error("an earlier write that came later in the file was not found")
 	}

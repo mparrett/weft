@@ -70,6 +70,14 @@ func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string 
 	if l := st.LeaseOf(it, now); l != nil {
 		line += fmt.Sprintf("  @ %s %s", cWho(l.Holder), cDim("until "+stamp(l.Expires)))
 	}
+	// A declined wait rides on the one-line form of an open item, because an
+	// item that woke on a "no" looks exactly like one that woke on a "yes"
+	// everywhere else on this line.
+	if it.Mark == "" {
+		for _, w := range st.Declines(it, now) {
+			line += "  " + cBad("!! declined: "+w.Fact)
+		}
+	}
 	return line
 }
 
@@ -86,9 +94,31 @@ func factProvenance(st *weave.State, f *weave.Fact, width int) string {
 		return fmt.Sprintf("observed by the %s adapter at %s", f.Adapter, stamp(f.At))
 	case f.ForUser != "":
 		// A relay is the one provenance a reader must not skim past.
-		return cAsk(fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At)))
+		return cAsk(fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At)) + answerText(f))
 	}
-	return fmt.Sprintf("asserted by %s at %s", f.By, stamp(f.At))
+	return fmt.Sprintf("asserted by %s at %s", f.By, stamp(f.At)) + answerText(f)
+}
+
+// answerText is what the asserter said along with the yes, "" if nothing.
+func answerText(f *weave.Fact) string {
+	if f.Answer == "" {
+		return ""
+	}
+	return fmt.Sprintf(": %q", f.Answer)
+}
+
+// printAnswers lists, under an open item, what its waits were told: each
+// "no" with its reason, and each "yes" that came with words. It is how the
+// owner of a woken item reads the answer without a second command.
+func printAnswers(e *env, st *weave.State, it *weave.Item, now time.Time) {
+	for _, w := range it.Waits {
+		switch f := st.Facts[w.Fact]; {
+		case f != nil && f.Answer != "":
+			fmt.Fprintf(e.stdout, "    %s  %s\n", cFact(w.Fact), factProvenance(st, f, idWidth(st)))
+		case f == nil && w.Declined != nil && !st.Met(w.Fact, now):
+			fmt.Fprintf(e.stdout, "    %s  %s\n", cFact(w.Fact), declineText(w.Declined))
+		}
+	}
 }
 
 func printEffects(e *env, st *weave.State, before map[string]string, asserted []string, width int, now time.Time) {
@@ -108,6 +138,35 @@ type waitJSON struct {
 	// consumer never has to look the fact up elsewhere — and so a relayed
 	// user: fact is marked here too.
 	Settled *factJSON `json:"settled,omitempty"`
+	// Declined is set when the wait was answered "no". Met is then false and
+	// stays false: the item is no longer waiting on this, and it was not
+	// approved.
+	Declined *declineJSON `json:"declined,omitempty"`
+}
+
+type declineJSON struct {
+	By      string `json:"by"`
+	At      string `json:"at"`
+	Source  string `json:"source"`
+	ForUser string `json:"for_user,omitempty"`
+	Text    string `json:"text"`
+}
+
+func declineToJSON(d *weave.Decline) *declineJSON {
+	if d == nil {
+		return nil
+	}
+	return &declineJSON{By: d.By, At: stamp(d.At), Source: d.Source, ForUser: d.ForUser, Text: d.Text}
+}
+
+// declineText is a decline in words. Like factProvenance, it is the one
+// place a relayed "no" is marked as a relay.
+func declineText(d *weave.Decline) string {
+	who := "by " + d.By
+	if d.ForUser != "" {
+		who = fmt.Sprintf("FOR user %s by %s (relayed, not said by %s)", d.ForUser, d.By, d.ForUser)
+	}
+	return cBad(fmt.Sprintf("DECLINED %s at %s: %q", who, stamp(d.At), d.Text))
 }
 
 type factJSON struct {
@@ -122,6 +181,8 @@ type factJSON struct {
 	// SeenBy is who was reading when an adapter observed the fact. By is then
 	// the adapter, because the reader did not decide anything.
 	SeenBy string `json:"seen_by,omitempty"`
+	// Answer is what was said along with the yes.
+	Answer string `json:"answer,omitempty"`
 }
 
 // Ids for the two things that settle facts without being an actor.
@@ -174,7 +235,7 @@ func factToJSON(name string, f *weave.Fact) factJSON {
 	if f == nil {
 		return factJSON{Fact: name}
 	}
-	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item, Adapter: f.Adapter}
+	return factJSON{Fact: name, True: true, By: f.By, At: stamp(f.At), Source: f.Source, ForUser: f.ForUser, Item: f.Item, Adapter: f.Adapter, Answer: f.Answer}
 }
 
 // settledJSON is factToJSON for any met fact, including one the clock made
@@ -204,7 +265,11 @@ func toJSON(st *weave.State, it *weave.Item, now time.Time) itemJSON {
 		Waits: []waitJSON{}, Makes: []factJSON{},
 	}
 	for _, w := range it.Waits {
-		out.Waits = append(out.Waits, waitJSON{Fact: w.Fact, Ask: w.Ask, Met: st.Met(w.Fact, now), Settled: settledJSON(st, w.Fact, now)})
+		wj := waitJSON{Fact: w.Fact, Ask: w.Ask, Met: st.Met(w.Fact, now), Settled: settledJSON(st, w.Fact, now)}
+		if !wj.Met {
+			wj.Declined = declineToJSON(w.Declined)
+		}
+		out.Waits = append(out.Waits, wj)
 	}
 	for _, m := range it.Makes {
 		out.Makes = append(out.Makes, factToJSON(m, st.Facts[m]))
@@ -363,6 +428,8 @@ func cmdShow(e *env, args []string) int {
 				if f := st.Facts[w.Fact]; f != nil {
 					detail = "  " + factProvenance(st, f, width)
 				}
+			} else if w.Declined != nil {
+				box, detail = cBad("[-]"), "  "+declineText(w.Declined)
 			} else if w.Ask != "" {
 				detail = "  " + cAsk("ask: "+w.Ask)
 			}

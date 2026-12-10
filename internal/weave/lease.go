@@ -110,9 +110,17 @@ func IsUser(actor string) bool { return strings.HasPrefix(actor, "user:") }
 // that was true already. Such an item was never held up, so it has nobody to
 // go back to and is simply ready.
 func (s *State) wakeTime(it *Item, now time.Time) (t time.Time, ok bool) {
+	// A wait dropped while it was holding the item landed when it was dropped.
+	if !it.released.IsZero() {
+		t, ok = it.released, true
+	}
 	for _, w := range it.Waits {
 		var met time.Time
-		if n := ParseFact(w.Fact); n.Kind == KindTime {
+		if w.Declined != nil {
+			// A decline is a landing too: the wait stopped holding the item
+			// then, whether or not the fact came true later.
+			met = w.Declined.At
+		} else if n := ParseFact(w.Fact); n.Kind == KindTime {
 			if n.When.IsZero() || now.Before(n.When) {
 				return time.Time{}, false
 			}
@@ -211,12 +219,16 @@ func (s *State) lastLease(it *Item, now time.Time) *Lease {
 	}
 	out := *l
 	out.Length = l.Expires.Sub(l.At)
-	// Every renewal the holder wrote while the lease was live extends it.
+	// Every renewal the holder wrote while the lease was live extends it, by
+	// the lease's own length from the renewal. The expiry the renewal itself
+	// recorded is the renewing caller's default TTL, which would turn a lease
+	// taken with --ttl 2m into a 30-minute one on the holder's next call, and
+	// make a lease's length depend on who happened to be configured how.
 	rs := s.renewals[out.Holder]
 	i := sort.Search(len(rs), func(i int) bool { return !rs[i].at.Before(out.At) })
 	for ; i < len(rs) && !rs[i].at.After(out.Expires); i++ {
-		if rs[i].expires.After(out.Expires) {
-			out.Expires = rs[i].expires
+		if exp := rs[i].at.Add(out.Length); exp.After(out.Expires) {
+			out.Expires = exp
 		}
 	}
 	return &out

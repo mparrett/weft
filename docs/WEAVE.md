@@ -128,10 +128,12 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 | `ev` | Fields | Fold |
 |---|---|---|
 | `item.add` | `ns`, `title`, `owner`, `workstream` (or null), `waits` (list of `{fact, ask}`), `makes` (list of fact names) | Creates the item. Its id is this event's id. |
-| `item.wait` | `item`, `fact`, `ask` (or null) | Adds a wait. Ignored on a closed or unknown item, or if the item already waits on that fact. |
+| `item.wait` | `item`, `fact`, `ask` (or null) | Adds a wait. Ignored on a closed or unknown item, or if the item already waits on that fact, unless that wait was declined: then it reopens as a new question, with the new `ask` if one is given. |
+| `item.unwait` | `item`, `fact` | Drops the item's wait on the fact. If that wait was holding the item, dropping it counts as a landing at `at`, for the wake rule (§3.1). Ignored on a closed or unknown item, or if there is no such wait. |
 | `item.done` | `item` | Marks the item done and settles every fact in its `makes`. |
 | `item.cancel` | `item` | Marks the item cancelled. Settles nothing. |
-| `fact.assert` | `fact`, optional `for_user` | Settles the fact. With `for_user`, `source` is `inferred` and the fact is shown as relayed. |
+| `fact.assert` | `fact`, optional `for_user`, optional `answer` | Settles the fact. With `for_user`, `source` is `inferred` and the fact is shown as relayed. `answer` is what was said along with the yes. |
+| `fact.decline` | `fact`, `text`, optional `for_user` | A "no". Settles nothing: the fact stays not true. Every open item's wait on the fact, as of this event, is marked declined and stops holding its item; a wait added later is not. Ignored if the fact is already true. `for_user` as on `fact.assert`. |
 | `fact.observe` | `fact`, `adapter`, `met`, `dead`, `detail` | Records what an adapter last saw. `met: true` settles the fact; anything else is a dated note. |
 | `lease.take` | `item`, `holder`, `expires` | Records a lease and makes the holder the item's owner. |
 | `lease.release` | `item` | Ends the lease. The owner stays. |
@@ -166,21 +168,26 @@ None of this is stored; each read derives it at its own now.
   `ttl` an `item.add` records. No read uses the reader's TTL, so two readers
   of one log derive the same state.
 - **Expiry.** A lease is live until its `expires`, extended by each
-  `agent.seen` its holder wrote while it was still live. A renewal written
-  after expiry revives nothing. An expired lease leaves the item ready, owned
-  by whoever held it.
+  `agent.seen` its holder wrote while it was still live: to the renewal's
+  `at` plus the lease's own length (its `expires` minus its `at`, as taken or
+  woken). The `expires` an `agent.seen` records is not used for this, so a
+  lease taken with `--ttl 2m` stays a two-minute lease and one taken with
+  `--ttl 2h` stays a two-hour one, whoever is configured how. A renewal
+  written after expiry revives nothing. An expired lease leaves the item
+  ready, owned by whoever held it.
 - **Renewal.** Every `wv` command except `env` first checks whether the caller
-  is due an `agent.seen`: a lease of theirs was last extended more than a
-  sixth of a TTL ago, or they are an agent that owns a waiting item and has
+  is due an `agent.seen`: a lease of theirs has less than five sixths of its
+  own length left, or they are an agent that owns a waiting item and has
   written nothing for a sixth of that item's TTL (the shortest, if it owns
   several). Inside that window calls append nothing,
   however many. So a holder keeps its lease as long as it never goes more than
-  five sixths of a TTL between calls.
+  five sixths of the lease's length between calls.
 - **Live.** An agent is live at a moment if it wrote any event within one TTL
   before it, the TTL being the one on the item in question. The log is the
   only evidence; nothing asks the process table.
-- **Wake (D6).** An item's wake time is the latest moment a fact it was
-  already waiting on became true. If nobody has taken or released the item
+- **Wake (D6).** An item's wake time is the latest moment one of its waits
+  stopped holding it: a fact it was already waiting on became true, a wait
+  was declined, or a wait that was holding it was dropped with `wv unwait`. If nobody has taken or released the item
   since, and its owner is an agent that was live at the wake time, the item is
   *doing* for that owner, on a lease that runs one TTL (the item's) from the
   wake time and is renewed like any other. Otherwise it is ready. No event records a wake.
@@ -263,6 +270,8 @@ wv wait <item> <fact> [--ask "<question>"]
 wv done <item>
 wv cancel <item>
 wv assert <fact> [--for-user]
+wv answer <fact> ["<text>"] [--no] [--for-user]
+wv unwait <item> <fact>
 wv take <item> [--ttl duration]
 wv release <item>
 wv next [--peek] [--ns repo] [--workstream name]
@@ -284,6 +293,22 @@ wv help agent
   `--wait`, `--triage` or `--for`. The owner defaults to the registrant, so
   work deferred "until approval" comes back to whoever deferred it; `--for`
   names someone else. A bare item with no waits is ready.
+- `answer` is `assert` that can say more. With text and no `--no` it asserts
+  the fact and records the text as the answer. With `--no "<text>"` it
+  **declines**: the fact stays not true, so nothing that checks the fact can
+  take the decline for approval, and each item waiting on it stops waiting on
+  it and wakes the usual way (§3.1) once nothing else holds it. The wait
+  stays on the item, marked declined with the text; `wv ls` flags the item
+  `!! declined`, and `wv mine` and `wv show` print the reason. The owner
+  decides what happens next: cancel, ask again (`wv wait` on a declined fact
+  reopens the question), or `unwait` it. A decline answers the waits open at
+  that moment, so with none it writes nothing; declining a fact that is
+  already true is refused (`5`); a later yes works normally. Who may answer a
+  `user:` fact, and `--for-user`, are as for `assert` (D4).
+- `unwait` drops one wait. Only the item's owner or a person may. If the wait
+  was the last one holding the item, the item wakes the usual way. Dropping a
+  wait the item does not have writes nothing. Swapping a wait is `unwait`
+  then `wait`.
 - `take` is refused (`5`) on a closed item, a waiting item, or one another
   actor is doing. Taking an item you already hold replaces the lease.
 - `release` is for the holder; a person may release anyone's lease, which is
@@ -381,14 +406,18 @@ field added does not.
   "ready":   [ item ],
   "doing":   [ { "agent", "items": [item] } ],
   "done":    [ item ],
-  "settled": [ { "fact", "at", "by", "source", "for_user"?, "item"?, "seen_by"? } ],
+  "settled": [ { "fact", "at", "by", "source", "for_user"?, "item"?, "seen_by"?, "answer"? } ],
   "agents":  [ { "id", "kind": "agent|user|adapter|clock",
                  "last_seen"?, "live"?: bool, "doing": n, "ready": n, "waiting": n } ] }
 ```
 
 An `item` is the object `wv ls --json` prints. Each of its `waits` carries
 `met`, and a met wait carries `settled`: how the fact became true, with the
-same `by`, `source`, `for_user` and `seen_by` as below. (An item's `makes`,
+same `by`, `source`, `for_user`, `seen_by` and `answer` as below. A wait that
+was answered "no" has `met: false` and `declined`: `by`, `at`, `source`,
+`text`, and `for_user` if relayed. A declined wait is not holding the item,
+so it is in no column and no lane's `key`; an open item that carries one was
+**not** approved, and a page should say so. (An item's `makes`,
 like `wv who --json`, keeps the recording actor in `by` and names the adapter
 in `adapter`.) A page never has to
 look a fact up in `settled[]` to draw a car's progress. An item being done

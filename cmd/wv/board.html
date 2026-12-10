@@ -65,6 +65,7 @@ function settledText(s) {
   let t = "by " + s.by;
   if (s.for_user) t += " FOR user " + s.for_user + " (relayed)";
   if (s.seen_by) t += ", seen by " + s.seen_by;
+  if (s.answer) t += ": " + s.answer;
   return t;
 }
 
@@ -72,10 +73,13 @@ function waitsCell(item) {
   const wrap = el("div");
   (item.waits || []).forEach(w => {
     const line = el("div");
-    line.appendChild(document.createTextNode(w.met ? "[x] " : "[ ] "));
+    const no = !w.met && w.declined;
+    line.appendChild(document.createTextNode(w.met ? "[x] " : no ? "[-] " : "[ ] "));
     line.appendChild(code(w.fact));
-    const note = w.met ? settledText(w.settled) : (w.ask ? "ask: " + w.ask : "");
-    if (note) line.appendChild(el("span", "  " + note, "dim"));
+    const note = w.met ? settledText(w.settled)
+      : no ? "DECLINED by " + no.by + (no.for_user ? " FOR user " + no.for_user + " (relayed)" : "") + ": " + no.text
+      : (w.ask ? "ask: " + w.ask : "");
+    if (note) line.appendChild(el("span", "  " + note, no ? "flag" : "dim"));
     wrap.appendChild(line);
   });
   return wrap;
