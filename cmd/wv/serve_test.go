@@ -132,3 +132,75 @@ func TestServeBoardRefuses(t *testing.T) {
 		t.Errorf("--addr without --serve: %d", code)
 	}
 }
+
+// TestServeAnswer: with --answer the page carries a token, and POST /answer
+// takes a yes or a no only with that token, only from the page's own origin,
+// and only for the server's own person's facts.
+func TestServeAnswer(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	asked := r.id("Pricing page", "--wait", "user:alex:pricing")
+	r.id("Cache table", "--wait", "user:alex:drop")
+	r.id("Not alex's", "--wait", "user:sam:ok")
+	s := serveRunner(t, r)
+
+	if w := post(t, s, "/answer", "", `{"fact":"user:alex:pricing"}`, nil); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST without --answer: %d, want 405", w.Code)
+	}
+	if strings.Contains(get(t, s, "/", nil).Body.String(), "data-token") {
+		t.Error("a board served without --answer carries a token")
+	}
+
+	s.answerAs, s.token = "user:alex", "t0k"
+	if !strings.Contains(get(t, s, "/", nil).Body.String(), `data-answer-as="user:alex" data-token="t0k"`) {
+		t.Fatal("the page does not carry who it answers for and the token")
+	}
+	for _, c := range []struct {
+		name, token, body string
+		hdr               map[string]string
+		want              int
+	}{
+		{"no token", "", `{"fact":"user:alex:pricing"}`, nil, http.StatusForbidden},
+		{"wrong token", "nope", `{"fact":"user:alex:pricing"}`, nil, http.StatusForbidden},
+		{"other origin", "t0k", `{"fact":"user:alex:pricing"}`, map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
+		{"someone else's fact", "t0k", `{"fact":"user:sam:ok"}`, nil, http.StatusForbidden},
+		{"not a person's fact", "t0k", `{"fact":"pr:acme/site#1:merged"}`, nil, http.StatusForbidden},
+		{"no without a reason", "t0k", `{"fact":"user:alex:drop","no":true}`, nil, http.StatusBadRequest},
+	} {
+		if w := post(t, s, "/answer", c.token, c.body, c.hdr); w.Code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.name, w.Code, w.Body.String(), c.want)
+		}
+	}
+	if it := r.item(asked); it.State != "waiting" {
+		t.Fatalf("a refused answer moved %s to %s", asked, it.State)
+	}
+
+	w := post(t, s, "/answer", "t0k", `{"fact":"user:alex:pricing","text":"ship it"}`, map[string]string{"Origin": "http://localhost"})
+	var got struct {
+		Written bool       `json:"written"`
+		Woken   []itemJSON `json:"woken"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.Written || len(got.Woken) != 1 {
+		t.Fatalf("yes: %d %s", w.Code, w.Body.String())
+	}
+	if it := r.item(asked); it.State != "doing" || it.Waits[0].Settled == nil || it.Waits[0].Settled.Answer != "ship it" {
+		t.Errorf("after yes: %+v", it)
+	}
+	if w := post(t, s, "/answer", "t0k", `{"fact":"user:alex:drop","no":true,"text":"not yet"}`, nil); w.Code != http.StatusOK {
+		t.Errorf("no: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func post(t *testing.T, h http.Handler, path, token, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("X-Weave-Token", token)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}

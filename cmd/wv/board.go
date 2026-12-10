@@ -363,11 +363,12 @@ func cmdBoard(e *env, args []string) int {
 	since := fs.Duration("since", defaultBoardSince, "how far back done items and settled facts go")
 	lanes := fs.Bool("lanes", false, "write the lanes page instead of the plain one (default file: lanes.html)")
 	serve := fs.Bool("serve", false, "serve the lanes page live instead of writing a file; Ctrl-C stops")
+	answer := fs.Bool("answer", false, "with --serve, let the page answer your own user: facts, as you (loopback only)")
 	addr := fs.String("addr", "127.0.0.1:0", "with --serve, the `host:port` to listen on (port 0 picks a free one)")
 	if code, ok := parseFlags(e, fs, args); !ok {
 		return code
 	}
-	if fs.NArg() > 0 || *since <= 0 || (*asJSON && *lanes) || (*serve && (*asJSON || *lanes || *out != "")) {
+	if fs.NArg() > 0 || *since <= 0 || (*asJSON && *lanes) || (*serve && (*asJSON || *lanes || *out != "")) || (*answer && !*serve) {
 		fmt.Fprintln(e.stderr, "usage: wv board [--json | --lanes] [-o file] [--since duration]\n       wv board --serve [--addr host:port] [--since duration]")
 		return exitUsage
 	}
@@ -378,7 +379,7 @@ func cmdBoard(e *env, args []string) int {
 		return exitUsage
 	}
 	if *serve {
-		return runServe(e, *addr, *since)
+		return runServe(e, *addr, *since, *answer)
 	}
 	st, _, code := e.readState(*asJSON)
 	if st == nil {
