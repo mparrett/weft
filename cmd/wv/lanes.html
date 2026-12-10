@@ -165,7 +165,10 @@ const groupOf = f => {
 // The view lives in the URL fragment, as key=a,b&key=c, so a reload or a
 // shared link opens on the same board: open groups, filters, the selected item.
 const hashParts = () => Object.fromEntries(location.hash.slice(1).split("&").filter(p => p.includes("=")).map(p => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]));
-const hashList = k => (hashParts()[k] || "").split(",").filter(Boolean).map(decodeURIComponent);
+// A hand-edited or truncated link can carry a bad % escape; keep the raw text
+// rather than let the decode throw and leave the board undrawn.
+const decode = v => { try { return decodeURIComponent(v); } catch (_) { return v; } };
+const hashList = k => (hashParts()[k] || "").split(",").filter(Boolean).map(decode);
 const enc = v => encodeURIComponent(v).replace(/%3A/g, ":").replace(/%2F/g, "/");
 function setHash(k, vals) {
   const h = hashParts();
@@ -212,6 +215,9 @@ function view(snap) {
     const sum = k => members.reduce((n, m) => n + (m[k] || 0), 0);
     cols.push({ fact: g, group: g, members: members.map(m => m.fact), since: members[0].since, waiters: sum("waiters"), releases: sum("releases"),
       bad: members.filter(m => m.orphan || m.dead).length, producers: members[0].producers });
+    // Red only when nothing in the group can be made true; a partly stuck group
+    // says how many in its label instead of painting every member's lane red.
+    const g0 = cols[cols.length - 1]; g0.orphan = g0.bad === members.length;
   }
   const key = f => folded(groupOf(f)) ? groupOf(f) : f;
   return { ...snap, columns: cols, lanes: snap.lanes.map(l => ({ ...l, raw: l.waits, waits: [...new Set(l.waits.map(key))] })) };
@@ -592,6 +598,8 @@ function renderControls(raw) {
   for (const [d, dim] of Object.entries(DIMS)) {
     const n = {};
     for (const it of items) for (const v of new Set(dim.of(it))) n[v] = (n[v] || 0) + 1;
+    // A selected value keeps its chip after its last item leaves, so it can still be turned off.
+    for (const v of sel[d]) n[v] ??= 0;
     const vals = Object.keys(n).sort((a, b) => n[b] - n[a] || (a < b ? -1 : 1));
     if (vals.length < 2 && !sel[d].size) continue;
     box.appendChild(make("span", "dim", dim.label));
