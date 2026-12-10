@@ -196,7 +196,10 @@ for you to route it.</p>
 <p>The lanes page draws the same thing as a picture: each unmet fact is a column,
 waiting items queue in lanes behind the facts they wait on, then ready, then each
 agent's doing, with a bar under each doing item showing how much of its lease is
-left. Rewrite it and reload, and it animates what changed. Or keep it live:</p>
+left. Your questions fold into one column, and a repository's pull requests into
+another, until you click one open; filters narrow it to a repo or an agent, and a
+click on an item shows all of it. Rewrite it and reload, and it animates what
+changed. Or keep it live:</p>
 <pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv board --serve</span>
 <span class="out">serving the board at http://localhost:65089/ (plain: /plain, data: /board.json); Ctrl-C stops</span></code></pre>
 <p>Plain <code>wv board</code> writes the same snapshot as tables, and
