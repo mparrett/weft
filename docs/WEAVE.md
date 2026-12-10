@@ -106,7 +106,10 @@ own and appear in no weft log.
   fragment. Keys: `/` searches the filter values (each word typed must
   appear in a value or its kind; Enter toggles and keeps the search open),
   `f` / `o` fold or open every group, `c` clears filters, `s` / `S` step
-  through the lane orders / reverse, `r` replays the last change, `Esc`
+  through the lane orders / reverse, `n` / `p` (or `→` / `←`) open the
+  next / previous card in the board's own order, as filtered and sorted
+  (waiting lanes top to bottom, then ready, then doing), `r` replays the
+  last change, `Esc`
   closes the search, the key card, then the panel, and `?` shows the keys.
   Keys are ignored while typing in a field.
   Read-only, except that a board served with `--answer` lets the person it

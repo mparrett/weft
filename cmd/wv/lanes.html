@@ -179,6 +179,7 @@
     <dt><kbd>c</kbd></dt><dd>clear filters</dd>
     <dt><kbd>r</kbd></dt><dd>replay the last change</dd>
     <dt><kbd>s</kbd> / <kbd>S</kbd></dt><dd>next lane order / reverse it</dd>
+    <dt><kbd>n</kbd> / <kbd>p</kbd>, <kbd>→</kbd> / <kbd>←</kbd></dt><dd>open the next / previous card</dd>
     <dt><kbd>Esc</kbd></dt><dd>close the search, this card, then the panel</dd>
     <dt><kbd>?</kbd></dt><dd>show or hide this card</dd>
   </dl>
@@ -833,6 +834,20 @@ const finder = (() => {
   return { open, close, isOpen: () => !box.hidden, refresh: () => { if (!box.hidden) render(); } };
 })();
 const keyCard = on => { const k = document.getElementById("keys"); k.hidden = on === undefined ? !k.hidden : !on; };
+// Stepping through cards for review: the order is the board's own, as filtered,
+// folded and sorted (waiting lanes top to bottom, along each lane, then ready,
+// then doing), so `on=user:matt` and n, n, n walks just your questions.
+function step(by) {
+  const raw = drawn && drawn.snap;
+  if (!raw) return;
+  const v = view(raw), ids = [...v.lanes.flatMap(l => l.items), ...v.ready, ...v.doing.flatMap(d => d.items)].map(i => i.id);
+  if (!ids.length) return;
+  const at = ids.indexOf(hashList("sel")[0]);
+  const next = at < 0 ? (by > 0 ? 0 : ids.length - 1) : Math.min(Math.max(at + by, 0), ids.length - 1);
+  if (at === next) return;
+  setHash("sel", [ids[next]]);
+  el["car\u0000" + ids[next]]?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+}
 const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 document.addEventListener("keydown", ev => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || typing(ev.target)) return;
@@ -846,6 +861,7 @@ document.addEventListener("keydown", ev => {
     "?": () => keyCard(),
     s: () => { const ks = Object.keys(SORTS), n = ks[(ks.indexOf(sortOf()) + 1) % ks.length]; setHash("sort", n === "busiest" ? [] : [n]); },
     S: () => setHash("rev", reversed() ? [] : ["1"]),
+    n: () => step(1), p: () => step(-1), ArrowRight: () => step(1), ArrowLeft: () => step(-1),
     // Innermost first: the search box, then the key card, then the panel.
     Escape: () => {
       if (finder.isOpen()) finder.close();
