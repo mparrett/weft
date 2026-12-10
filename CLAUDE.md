@@ -228,7 +228,9 @@ only on the user's say-so; subagents never take leases).
   bytes as before; `TestColourOnlyAddsEscapes` strips the escapes from every
   text view and compares it with the plain one. Pad *before* painting
   (`cState`): escape bytes inside a `%-9s` count as columns. Nothing on a
-  `--json` path may call a painter.
+  `--json` path may call a painter. Only `main` decides it (`painting`);
+  `runAt` must not, because tests call it concurrently and into buffers. A
+  line a shared renderer builds for stderr goes through `unpainted`.
 - **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
   Splicing a title or an ask into the command line is shell injection by
   whoever registers an item.

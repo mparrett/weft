@@ -273,7 +273,7 @@ func cmdNext(e *env, args []string) int {
 		// forgets an item it holds.
 		for _, mine := range st.OwnedBy(by) {
 			if l := st.LeaseOf(mine, now); l != nil && l.Holder == by && mine != it {
-				fmt.Fprintf(e.stderr, "wv: you are already doing %s\n", itemLine(st, mine, width, now))
+				fmt.Fprintf(e.stderr, "wv: you are already doing %s\n", unpainted(itemLine(st, mine, width, now)))
 			}
 		}
 	}

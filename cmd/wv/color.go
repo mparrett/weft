@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 
 	"github.com/mparrett/weft/internal/weave"
 )
@@ -15,8 +16,16 @@ import (
 //
 // It is a package variable, not a field threaded through every renderer,
 // because itemLine and factProvenance are plain functions shared by a dozen
-// call sites and the process prints for exactly one stdout.
+// call sites and the process prints for exactly one stdout. main sets it
+// once; nothing else writes it outside a test.
 var painting bool
+
+var sgrSequence = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// unpainted is for the rare line built by a shared renderer but written to
+// stderr. Painting is decided by stdout, and stderr may be going somewhere
+// else entirely (`wv next 2>log`), so what goes there is always plain.
+func unpainted(s string) string { return sgrSequence.ReplaceAllString(s, "") }
 
 // SGR parameters. The 256-colour violet and orange are the ones the logo and
 // the board use; the states use the basic palette so they follow the
