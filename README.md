@@ -122,6 +122,26 @@ The walkthroughs are published at
   project's `CLAUDE.md` / `AGENTS.md`. `weft help agent` prints the same thing,
   so it ships with the binary
 
+## weave (`wv`)
+
+A second binary, built and installed beside `weft`, for work that waits on
+*facts*: an item waits on strings like `user:you:pricing-decision` or
+`pr:acme/app#212:merged`, an agent doing it holds a lease, and finishing an item
+makes the facts it promised. It answers the operator's two questions — *what is
+waiting on me*, and *who do I talk to about X* — and it keeps its own log, never
+writing weft's.
+
+- [`docs/weave-getting-started.html`](docs/weave-getting-started.html) — two
+  agents, one person, ten minutes: deferring work, answering, wakes, a wait
+  nobody can satisfy, the board, and the operator's routine. Every command is
+  re-run by the test suite
+- [`docs/WEAVE.md`](docs/WEAVE.md) — decisions, every command, the log, leases
+  and wakes, the GitHub adapter, and the board snapshot
+- [`docs/WEAVE-AGENT.md`](docs/WEAVE-AGENT.md) — the agent's half, printed by
+  `wv help agent`
+- `wv board --serve` — the live board: lanes of waiting work behind the facts
+  they wait on, and each agent's leases running down
+
 ## Seeing the graph
 
 To look at the graph, `weft view --open` writes it as one interactive HTML
