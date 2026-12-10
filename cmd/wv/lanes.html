@@ -180,7 +180,7 @@
     <dt><kbd>r</kbd></dt><dd>replay the last change</dd>
     <dt><kbd>s</kbd> / <kbd>S</kbd></dt><dd>next lane order / reverse it</dd>
     <dt><kbd>n</kbd> / <kbd>p</kbd>, <kbd>→</kbd> / <kbd>←</kbd></dt><dd>open the next / previous card</dd>
-    <dt><kbd>Esc</kbd></dt><dd>close the search, this card, then the panel</dd>
+    <dt><kbd>Esc</kbd> or <kbd>x</kbd></dt><dd>close the search, this card, then the panel</dd>
     <dt><kbd>?</kbd></dt><dd>show or hide this card</dd>
   </dl>
 </div>
@@ -869,6 +869,7 @@ document.addEventListener("keydown", ev => {
       else if (hashList("sel").length) setHash("sel", []);
     },
   };
+  keys.x = keys.Escape;
   const act = keys[ev.key];
   if (!act) return;
   ev.preventDefault();
