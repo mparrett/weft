@@ -98,7 +98,8 @@ own and appear in no weft log.
   or open every group, `c` clears filters, `r` replays the last change, `Esc`
   closes the search, the key card, then the panel, and `?` shows the keys.
   Keys are ignored while typing in a field.
-  Read-only: the page shows the log, it never writes to it.
+  Read-only, except that a board served with `--answer` lets the person it
+  runs as answer their own questions from the panel (§4).
 
 **Deferred.** Grants (time-boxed "you may assert `user:alex:*` for me"),
 capacity facts, either-or auto-cancel, an item driving toward someone else's
@@ -292,7 +293,7 @@ wv who <fact>
 wv orphans
 wv observe
 wv board [--json | --lanes] [-o file] [--since duration]
-wv board --serve [--addr host:port] [--since duration]
+wv board --serve [--addr host:port] [--since duration] [--answer]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -366,13 +367,25 @@ wv help agent
   the tables, `/board.json` the snapshot. It listens on `--addr` (default
   `127.0.0.1:0`, a free port, printed), and on a loopback address answers
   only requests whose Host names this machine (`localhost`, `*.localhost`, a
-  loopback IP). No request writes the log. The snapshot is rebuilt on every
+  loopback IP). No request writes the log unless `--answer` is given. The snapshot is rebuilt on every
   request, since lease expiry and `time:` facts change state with nothing
   written; its ETag hashes everything but `at` and `since`, so a poll that
   finds nothing new gets `304`. The GitHub adapter looks on the server's own
   30-second tick (still at most once per freshness window per fact), never
   on a request, and records what changed as it does ahead of any command. The page is one file that
   loads nothing and can send nothing.
+- `--answer` lets the served page answer: under each open wait on one of
+  your own `user:` facts the panel offers a text box with yes and no, which
+  are `wv answer <fact> "<text>"` and `wv answer <fact> --no "<text>"`. "You"
+  is the server's actor, which must be a person (`user:<handle>`); it answers
+  only `user:<handle>:…` facts, never on someone's behalf and never another
+  kind of fact. It is refused on a non-loopback address, since anyone who
+  could reach the port could answer as you. The Host check stops DNS
+  rebinding but not a cross-site form post, so each run makes a random token
+  that only the served page carries, and `POST /answer` takes it in a header,
+  which a cross-site form cannot set, and also refuses a foreign `Origin`.
+  The answering code is in the script only the server links in, so a board
+  written to a file still sends nothing.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.
 - `done` and `assert` print what they asserted and which items they woke.

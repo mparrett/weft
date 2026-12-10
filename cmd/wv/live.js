@@ -52,14 +52,26 @@
   const token = document.currentScript && document.currentScript.dataset.token;
   if (!me || !token || !api.onPanel) return;
   const drafts = new Map();
+  // Answered here, but the snapshot saying so has not been drawn yet: show the
+  // answer at once rather than a box that is about to go away.
+  const sent = new Map();
   const mine = fact => fact.startsWith(me + ":");
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 
+  function settle(w, fact, a) {
+    w.classList.add(a.declining ? "no" : "met");
+    w.querySelector("code").textContent = (a.declining ? "✗ " : "✓ ") + fact;
+    w.querySelector(".answer")?.remove();
+    const said = el("div", "said" + (a.declining ? " no" : ""), (a.declining ? "you declined: " : "you answered") + (a.text ? (a.declining ? "" : ": ") + a.text : "") + (a.woke ? ` · woke ${a.woke}` : ""));
+    w.appendChild(said);
+  }
   api.onPanel((it, panel) => {
+    if (it) for (const w of it.waits || []) if (w.met || w.declined) sent.delete(w.fact);
     if (!it) return;
     for (const w of panel.querySelectorAll(".w[data-open='1']")) {
       const fact = w.dataset.fact;
       if (!mine(fact)) continue;
+      if (sent.has(fact)) { settle(w, fact, sent.get(fact)); continue; }
       const box = el("div", "answer");
       const ta = el("textarea"); ta.rows = 2; ta.placeholder = "your answer (a no needs one)";
       const was = drafts.get(fact);
@@ -79,8 +91,8 @@
           const body = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(body.error || "HTTP " + r.status);
           drafts.delete(fact);
-          const n = (body.woken || []).length;
-          msg.textContent = (declining ? "declined" : body.written ? "answered" : "already true") + (n ? ` · woke ${n}` : "");
+          sent.set(fact, { declining, text, woke: (body.woken || []).length });
+          settle(w, fact, sent.get(fact));
           pollNow();
         } catch (e) {
           msg.className = "msg err"; msg.textContent = e.message; yes.disabled = no.disabled = false;

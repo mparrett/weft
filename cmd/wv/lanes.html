@@ -787,15 +787,15 @@ function renderPanel(raw) {
   const st = make("div"); st.append(make("span", "state", it.state)); panel.append(st, make("div", "id", it.id));
   const dl = make("dl");
   const row = (k, v) => { if (v) dl.append(make("dt", "", k), make("dd", "", v)); };
-  row("repo", it.ns); row("workstream", it.workstream); row("owner", it.owner);
+  row("repo", it.ns); row("workstream", it.workstream); row("owner", it.owner && short(it.owner));
   if (it.lease) {
     const left = (parseTime(it.lease.expires) - boardNow()) / 60000;
-    row("doing", it.lease.holder);
+    row("doing", short(it.lease.holder));
     row("lease", (left > 0 ? `${Math.round(left)}m left` : "ran out") + (it.lease.ttl_seconds ? ` of ${Math.round(it.lease.ttl_seconds / 60)}m` : ""));
   }
   const end = it.lease_ended;
-  if (end) row("last lease", `${end.how === "expired" ? "ran out" : end.how === "released" ? "put down" : "ended by a wait"} · ${end.holder}${end.by && end.by !== end.holder ? " (by " + end.by + ")" : ""} · ${fmtTime(end.at)}`);
-  row("registered", `${it.by} · ${fmtTime(it.at)}`);
+  if (end) row("last lease", `${end.how === "expired" ? "ran out" : end.how === "released" ? "put down" : "ended by a wait"} · ${short(end.holder)}${end.by && end.by !== end.holder ? " (by " + short(end.by) + ")" : ""} · ${fmtTime(end.at)}`);
+  row("registered", `${short(it.by)} · ${fmtTime(it.at)}`);
   panel.appendChild(dl);
   if ((it.waits || []).length) {
     panel.appendChild(make("h3", "", "waits on"));
@@ -805,7 +805,7 @@ function renderPanel(raw) {
       d.dataset.fact = w.fact; d.dataset.open = w.met || no ? "" : "1";
       d.append(make("code", "", (w.met ? "✓ " : no ? "✗ " : "○ ") + w.fact));
       if (w.ask) d.appendChild(make("div", "ask", w.ask));
-      if (no) d.appendChild(make("div", "said no", `declined by ${no.for_user ? no.by + " for " + no.for_user : no.by}: ${no.text}`));
+      if (no) d.appendChild(make("div", "said no", `declined by ${no.for_user ? short(no.by) + " for " + no.for_user : short(no.by)}: ${no.text}`));
       else if (w.met && w.settled && w.settled.answer) d.appendChild(make("div", "said", `answered: ${w.settled.answer}`));
       panel.appendChild(d);
     }
