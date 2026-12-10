@@ -69,7 +69,7 @@ writes to it. An <em>item</em> is a piece of work; it can <em>wait</em> on facts
 <code>pr:acme/app#212:merged</code>) and <em>make</em> facts when it is done. Nobody
 stores an item's state: it is worked out from the log every time you ask.</p>
 
-<p>The walkthrough plays three parts — two agents and you — so each command names
+<p>The walkthrough plays three parts, two agents and you, so each command names
 its actor with <code>WEAVE_ACTOR=</code>. Inside a Claude Code session you never do
 that: the session id is the actor. Every command below was run in order against
 an empty store, and the output is what it printed. Ids are content hashes, so
@@ -124,8 +124,8 @@ back to ready for someone else, remembering who had them.</p>
     625d69a  Pricing FAQ  [acme/app]  held by claude:docs</span></code></pre>
 <p><em>Releases 2 of 2</em> means answering this one fact frees two items outright:
 for each of them it is the only thing left. <code>wv waiting</code> puts the facts
-that release the most first. To ask about any one fact — who can make it true and
-who is waiting on it:</p>
+that release the most first. To ask about one fact, who can make it true and who is
+waiting on it:</p>
 <pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv who user:you:pricing-decision</span>
 <span class="out">user:you:pricing-decision  not yet
   can be made true by
@@ -147,7 +147,7 @@ ready instead.</div>
 
 <h2><span class="n">6.</span> The agent's side</h2>
 <p>An agent sees a wake on its next <code>wv</code> call. <code>wv mine</code> is
-its whole picture: what it is doing, what is ready for it, and what it waits on —
+its whole picture: what it is doing, what is ready for it, and what it waits on,
 with who can make each of those facts true.</p>
 <pre><code><span class="cmd">$ WEAVE_ACTOR=claude:planner wv mine</span>
 <span class="out">db62f16  doing      Pricing page  [acme/app]  @ claude:planner until 2026-12-09T22:04:39Z
@@ -161,7 +161,7 @@ every five minutes, so nobody has to assert them.</p>
 <h2><span class="n">7.</span> A wait nobody can satisfy</h2>
 <p>Nothing makes <code>schema:v2-merged</code> true: no open item makes it, it is not
 a person's fact, and GitHub does not answer it. Waits like that are how work
-silently stalls — usually a fact spelled one way by the waiter and another by the
+silently stalls. Usually it is a fact spelled one way by the waiter and another by the
 maker. <code>wv orphans</code> lists them:</p>
 <pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv orphans</span>
 <span class="out">schema:v2-merged  releases 0 of 1 waiting, since 2026-12-09T21:34:39Z
@@ -203,8 +203,8 @@ left. Rewrite it and reload, and it animates what changed. Or keep it live:</p>
 <code>wv board --json</code> prints it as data (WEAVE.md §5).</p>
 
 <h2><span class="n">9.</span> The operator's routine</h2>
-<p>Everything above was in service of two questions you should be able to answer
-from <code>wv</code> alone: <em>what is waiting on me</em>, and <em>who do I talk to
+<p>The point of all this is two questions you should be able to answer from
+<code>wv</code> alone: <em>what is waiting on me</em>, and <em>who do I talk to
 about X</em>.</p>
 
 <h3>Each time you sit down</h3>
@@ -220,7 +220,7 @@ about X</em>.</p>
 in conversation instead, it may record it for you with
 <code>wv assert user:you:… --for-user</code>: the fact is marked as relayed, and every
 view shows who relayed it. An agent must never use that to unblock its own work
-on a guess — <code>wv help agent</code> says so in as many words, and without the
+on a guess. <code>wv help agent</code> says so, and without the
 flag an agent's assert of your fact is refused.</p>
 
 <h3>Routing work</h3>
