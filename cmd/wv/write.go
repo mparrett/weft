@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mparrett/weft/internal/event"
+	"github.com/mparrett/weft/internal/store"
 	"github.com/mparrett/weft/internal/weave"
 )
 
@@ -408,39 +409,7 @@ func cmdAnswer(name string) func(*env, []string) int {
 		}
 
 		now := e.now()
-		var st *weave.State
-		var before map[string]string
-		already := false
-		err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
-			var err error
-			if st, err = e.foldState(fold); err != nil {
-				return nil, err
-			}
-			before = states(st, now)
-			var ev event.Event
-			switch {
-			case no && st.Facts[fact] != nil:
-				return nil, reject("%s is already true (%s); a fact is never taken back", fact, unpainted(factProvenance(st, st.Facts[fact], idWidth(st))))
-			case no:
-				// A no answers the waits that are open now. With none, there
-				// is no question on the table and nothing to record.
-				if len(st.PendingFact(fact, now).Waiters) == 0 {
-					already = true
-					return nil, nil
-				}
-				ev = weave.FactDecline(fact, proxyFor, text, by, now)
-			case st.Facts[fact] != nil:
-				already = true
-				return nil, nil
-			default:
-				ev = weave.FactAssert(fact, proxyFor, text, by, now)
-			}
-			if err := ev.Seal(); err != nil {
-				return nil, err
-			}
-			_ = st.Apply(ev)
-			return []event.Event{ev}, nil
-		})
+		st, before, already, err := recordAnswer(e, s, fact, text, no, proxyFor, by, now)
 		if err != nil {
 			return fail(e, codeFor(err), *asJSON, err)
 		}
@@ -483,6 +452,45 @@ func cmdAnswer(name string) func(*env, []string) int {
 		printEffects(e, st, before, nil, width, now)
 		return exitOK
 	}
+}
+
+// recordAnswer writes one yes or no to fact, under the store's lock: the
+// shared core of `wv answer` and the live board's answer button. Who may
+// answer is the caller's check; this one only refuses what the log forbids.
+// already reports that nothing was written: the fact was true already, or a
+// no found no open wait to answer.
+func recordAnswer(e *env, s *store.Store, fact, text string, no bool, proxyFor, by string, now time.Time) (st *weave.State, before map[string]string, already bool, err error) {
+	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
+		var err error
+		if st, err = e.foldState(fold); err != nil {
+			return nil, err
+		}
+		before = states(st, now)
+		var ev event.Event
+		switch {
+		case no && st.Facts[fact] != nil:
+			return nil, reject("%s is already true (%s); a fact is never taken back", fact, unpainted(factProvenance(st, st.Facts[fact], idWidth(st))))
+		case no:
+			// A no answers the waits that are open now. With none, there
+			// is no question on the table and nothing to record.
+			if len(st.PendingFact(fact, now).Waiters) == 0 {
+				already = true
+				return nil, nil
+			}
+			ev = weave.FactDecline(fact, proxyFor, text, by, now)
+		case st.Facts[fact] != nil:
+			already = true
+			return nil, nil
+		default:
+			ev = weave.FactAssert(fact, proxyFor, text, by, now)
+		}
+		if err := ev.Seal(); err != nil {
+			return nil, err
+		}
+		_ = st.Apply(ev)
+		return []event.Event{ev}, nil
+	})
+	return st, before, already, err
 }
 
 // cmdUnwait drops one wait from an item. It is how a question is withdrawn:

@@ -204,6 +204,10 @@ click on an item shows all of it. Rewrite it and reload, and it animates what
 changed. Or keep it live:</p>
 <pre><code><span class="cmd">$ WEAVE_ACTOR=user:you wv board --serve</span>
 <span class="out">serving the board at http://localhost:65089/ (plain: /plain, data: /board.json); Ctrl-C stops</span></code></pre>
+<p>Add <code>--answer</code> and the panel lets you answer your own questions
+there: a box under each one, then yes or no. A no needs its reason, as with
+<code>wv answer --no</code>. It only works on localhost, and only for the person
+the board runs as.</p>
 <p>Plain <code>wv board</code> writes the same snapshot as tables, and
 <code>wv board --json</code> prints it as data (WEAVE.md §5).</p>
 
@@ -216,7 +220,7 @@ about X</em>.</p>
 <ul>
   <li><code>wv waiting</code> — your unanswered facts, the ones that free the most work first.</li>
   <li><code>wv orphans</code> — waits nobody can satisfy. An empty answer is the good one.</li>
-  <li><code>wv board --serve</code> in a tab, if you want to watch rather than ask.</li>
+  <li><code>wv board --serve --answer</code> in a tab, if you want to watch, and answer, rather than ask.</li>
   <li><code>wv who &lt;fact&gt;</code> when you want to know who to talk to about something.</li>
 </ul>
 

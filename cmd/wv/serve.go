@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mparrett/weft/internal/weave"
 )
 
 // liveScript turns the lanes page into a live one. It is a separate file, and
@@ -43,6 +47,13 @@ type boardServer struct {
 	// Host is accepted: a web page elsewhere that rebinds its own name to
 	// 127.0.0.1 must not be able to read the board.
 	loopback bool
+	// answerAs is set only by --answer: the person this server answers for.
+	// Then, and only then, POST /answer writes the log: a yes or a no to one
+	// of that person's own user: facts, as them. token, a fresh secret per
+	// run that only the served page carries, is what keeps another site in
+	// the same browser from posting there: the Host check cannot, since a
+	// cross-site form post arrives with this server's own Host.
+	answerAs, token string
 }
 
 // snapshot builds the board and its ETag. The tag hashes the snapshot with
@@ -72,6 +83,10 @@ func (s *boardServer) snapshot() (boardJSON, string, error) {
 func (s *boardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.loopback && !loopbackHost(r.Host) {
 		http.Error(w, "this board answers only on localhost", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == "/answer" && s.answerAs != "" {
+		s.answer(w, r)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -129,7 +144,7 @@ func (s *boardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// not replay what the page already shows.
 		tagAttr := html.EscapeString(tag)
 		page = bytes.Replace(page, []byte("</body>"),
-			[]byte(`<script src="live.js" data-etag="`+tagAttr+`"></script>`+"\n</body>"), 1)
+			[]byte(`<script src="live.js" data-etag="`+tagAttr+`"`+s.answerAttrs()+`></script>`+"\n</body>"), 1)
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	}
@@ -150,7 +165,7 @@ func loopbackHost(hostport string) bool {
 }
 
 // runServe serves the board on addr until interrupted.
-func runServe(e *env, addr string, since time.Duration) int {
+func runServe(e *env, addr string, since time.Duration, answer bool) int {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "wv board: %v\n", err)
@@ -158,6 +173,31 @@ func runServe(e *env, addr string, since time.Duration) int {
 	}
 	tcp, _ := ln.Addr().(*net.TCPAddr)
 	bs := &boardServer{e: e, since: since, loopback: tcp != nil && tcp.IP.IsLoopback()}
+	if answer {
+		// Anyone who can reach a non-loopback listener could answer as you.
+		if !bs.loopback {
+			_ = ln.Close()
+			fmt.Fprintln(e.stderr, "wv board: --answer serves only on a loopback address")
+			return exitUsage
+		}
+		dir, _, err := resolveHome()
+		if err != nil {
+			_ = ln.Close()
+			return fail(e, exitStore, false, err)
+		}
+		who, _ := resolveActor(dir)
+		if !strings.HasPrefix(who, "user:") {
+			_ = ln.Close()
+			fmt.Fprintf(e.stderr, "wv board: --answer answers as you, and you are %s, not a person; run it as WEAVE_ACTOR=user:<you>\n", who)
+			return exitUsage
+		}
+		var raw [16]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			_ = ln.Close()
+			return fail(e, exitStore, false, err)
+		}
+		bs.answerAs, bs.token = who, hex.EncodeToString(raw[:])
+	}
 	// A store that cannot be read fails here, once, rather than on every poll.
 	if _, _, err := bs.snapshot(); err != nil {
 		_ = ln.Close()
@@ -200,4 +240,79 @@ func runServe(e *env, addr string, since time.Duration) int {
 		return exitStore
 	}
 	return exitOK
+}
+
+// answerAttrs hands the page what its answer buttons need, only when this
+// server answers: whose facts it may answer, and the token.
+func (s *boardServer) answerAttrs() string {
+	if s.answerAs == "" {
+		return ""
+	}
+	return ` data-answer-as="` + html.EscapeString(s.answerAs) + `" data-token="` + s.token + `"`
+}
+
+// answer is POST /answer: {"fact", "text", "no"}, the board's form of
+// `wv answer`. It answers only the server's own person's facts, as them.
+func (s *boardServer) answer(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", "application/json")
+	reply := func(code int, v any) { w.WriteHeader(code); _ = json.NewEncoder(w).Encode(v) }
+	refuse := func(code int, msg string) { reply(code, map[string]string{"error": msg}) }
+	if r.Method != http.MethodPost {
+		h.Set("Allow", "POST")
+		refuse(http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	// The token travels in a header, so a plain cross-site form cannot send
+	// it; a page that could is not this one, and the Origin says so.
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Weave-Token")), []byte(s.token)) != 1 {
+		refuse(http.StatusForbidden, "this board's page did not send this")
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+		refuse(http.StatusForbidden, "cross-origin answer refused")
+		return
+	}
+	var req struct {
+		Fact string `json:"fact"`
+		Text string `json:"text"`
+		No   bool   `json:"no"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		refuse(http.StatusBadRequest, "bad request: "+err.Error())
+		return
+	}
+	fact, text := strings.TrimSpace(req.Fact), strings.TrimSpace(req.Text)
+	if req.No && text == "" {
+		refuse(http.StatusBadRequest, "a no needs the reason: whoever asked has only that to go on")
+		return
+	}
+	if err := weave.ValidateFact(fact); err != nil {
+		refuse(http.StatusBadRequest, err.Error())
+		return
+	}
+	if p := weave.ParseFact(fact); p.Kind != weave.KindUser || "user:"+p.Handle != s.answerAs {
+		refuse(http.StatusForbidden, fmt.Sprintf("%s is not %s's to answer", fact, s.answerAs))
+		return
+	}
+	sto, _, err := openStore()
+	if err != nil {
+		refuse(http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := s.e.now()
+	st, before, already, err := recordAnswer(s.e, sto, fact, text, req.No, "", s.answerAs, now)
+	if err != nil {
+		// Only what the log's rules refuse is the caller's conflict; a store
+		// that cannot be written is the server's failure.
+		code := http.StatusInternalServerError
+		var rej *rejected
+		if errors.As(err, &rej) {
+			code = http.StatusConflict
+		}
+		refuse(code, err.Error())
+		return
+	}
+	reply(http.StatusOK, map[string]any{"fact": fact, "written": !already, "woken": wokenJSON(st, before, now)})
 }

@@ -107,6 +107,17 @@
   #panel .w.met code { color:var(--ok); }
   #panel .w.no code, #panel .w .said.no { color:var(--bad); }
   #panel .w .said { margin-top:2px; }
+  /* The answer box: drawn only by live.js, under a wait the viewer may answer. */
+  #panel .answer { margin-top:6px; display:grid; gap:6px; }
+  #panel .answer textarea { font:13px system-ui, sans-serif; color:var(--ink); background:var(--bg); border:1px solid var(--mark);
+                            border-radius:6px; padding:6px 8px; resize:vertical; min-height:2.6em; }
+  #panel .answer .row { display:flex; gap:6px; align-items:center; }
+  #panel .answer button { font:12px system-ui, sans-serif; padding:3px 12px; border-radius:6px; cursor:pointer;
+                          border:1px solid var(--mark); background:var(--panel); color:var(--ink); }
+  #panel .answer button.yes { border-color:var(--ok); color:var(--ok); }
+  #panel .answer button.no { border-color:var(--bad); color:var(--bad); }
+  #panel .answer button:disabled { opacity:.5; cursor:default; }
+  #panel .answer .msg { font-size:12px; color:var(--muted); } #panel .answer .msg.err { color:var(--bad); }
   /* The filter search and the key card float over the top of the board. */
   #finder, #keys { position:fixed; top:64px; left:50%; transform:translateX(-50%); z-index:30; background:var(--panel);
                    border:1px solid var(--mark); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.35); }
@@ -776,24 +787,25 @@ function renderPanel(raw) {
   const st = make("div"); st.append(make("span", "state", it.state)); panel.append(st, make("div", "id", it.id));
   const dl = make("dl");
   const row = (k, v) => { if (v) dl.append(make("dt", "", k), make("dd", "", v)); };
-  row("repo", it.ns); row("workstream", it.workstream); row("owner", it.owner);
+  row("repo", it.ns); row("workstream", it.workstream); row("owner", it.owner && short(it.owner));
   if (it.lease) {
     const left = (parseTime(it.lease.expires) - boardNow()) / 60000;
-    row("doing", it.lease.holder);
+    row("doing", short(it.lease.holder));
     row("lease", (left > 0 ? `${Math.round(left)}m left` : "ran out") + (it.lease.ttl_seconds ? ` of ${Math.round(it.lease.ttl_seconds / 60)}m` : ""));
   }
   const end = it.lease_ended;
-  if (end) row("last lease", `${end.how === "expired" ? "ran out" : end.how === "released" ? "put down" : "ended by a wait"} · ${end.holder}${end.by && end.by !== end.holder ? " (by " + end.by + ")" : ""} · ${fmtTime(end.at)}`);
-  row("registered", `${it.by} · ${fmtTime(it.at)}`);
+  if (end) row("last lease", `${end.how === "expired" ? "ran out" : end.how === "released" ? "put down" : "ended by a wait"} · ${short(end.holder)}${end.by && end.by !== end.holder ? " (by " + short(end.by) + ")" : ""} · ${fmtTime(end.at)}`);
+  row("registered", `${short(it.by)} · ${fmtTime(it.at)}`);
   panel.appendChild(dl);
   if ((it.waits || []).length) {
     panel.appendChild(make("h3", "", "waits on"));
     for (const w of it.waits) {
       const no = !w.met && w.declined;
       const d = make("div", "w" + (w.met ? " met" : no ? " no" : ""));
+      d.dataset.fact = w.fact; d.dataset.open = w.met || no ? "" : "1";
       d.append(make("code", "", (w.met ? "✓ " : no ? "✗ " : "○ ") + w.fact));
       if (w.ask) d.appendChild(make("div", "ask", w.ask));
-      if (no) d.appendChild(make("div", "said no", `declined by ${no.for_user ? no.by + " for " + no.for_user : no.by}: ${no.text}`));
+      if (no) d.appendChild(make("div", "said no", `declined by ${no.for_user ? short(no.by) + " for " + no.for_user : short(no.by)}: ${no.text}`));
       else if (w.met && w.settled && w.settled.answer) d.appendChild(make("div", "said", `answered: ${w.settled.answer}`));
       panel.appendChild(d);
     }
@@ -802,7 +814,10 @@ function renderPanel(raw) {
     panel.appendChild(make("h3", "", "makes"));
     for (const f of it.makes) { const d = make("div", "w"); d.append(make("code", "", f)); panel.appendChild(d); }
   }
+  if (panelHook) panelHook(it, panel);
 }
+// live.js may hang extra controls on the panel; a page written to a file has none.
+let panelHook = null;
 function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); } }
 
 function show(snap) {
@@ -857,7 +872,7 @@ if (!DATA) {
   });
   // A click on the board itself, not on a card or a column label, closes the panel too.
   wrap.addEventListener("click", ev => { if (!ev.target.closest(".car, .head .lbl") && hashList("sel").length) setHash("sel", []); });
-  window.weaveLanes = { advance, status: t => { document.getElementById("live").textContent = t; } };
+  window.weaveLanes = { advance, status: t => { document.getElementById("live").textContent = t; }, onPanel: f => { panelHook = f; refreshUi(); } };
 
   let prev = null;
   try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { prev = null; }
