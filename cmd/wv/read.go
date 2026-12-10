@@ -43,14 +43,14 @@ func woken(st *weave.State, before map[string]string, now time.Time) []*weave.It
 func leaseEndText(end *weave.LeaseEnd) string {
 	switch end.How {
 	case weave.EndedExpired:
-		return fmt.Sprintf("%s's ran out at %s", end.Holder, stamp(end.At))
+		return fmt.Sprintf("%s's ran out at %s", actorName(end.Holder), stamp(end.At))
 	case weave.EndedReleased:
 		if end.By == end.Holder {
-			return fmt.Sprintf("%s released it at %s", end.Holder, stamp(end.At))
+			return fmt.Sprintf("%s released it at %s", actorName(end.Holder), stamp(end.At))
 		}
-		return fmt.Sprintf("%s's released by %s at %s", end.Holder, end.By, stamp(end.At))
+		return fmt.Sprintf("%s's released by %s at %s", actorName(end.Holder), actorName(end.By), stamp(end.At))
 	default:
-		return fmt.Sprintf("%s's ended at %s: %s added a wait", end.Holder, stamp(end.At), end.By)
+		return fmt.Sprintf("%s's ended at %s: %s added a wait", actorName(end.Holder), stamp(end.At), actorName(end.By))
 	}
 }
 
@@ -68,7 +68,7 @@ func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string 
 		line += "  <- " + strings.Join(names, ", ")
 	}
 	if l := st.LeaseOf(it, now); l != nil {
-		line += fmt.Sprintf("  @ %s %s", cWho(l.Holder), cDim("until "+stamp(l.Expires)))
+		line += fmt.Sprintf("  @ %s %s", cWho(actorName(l.Holder)), cDim("until "+stamp(l.Expires)))
 	}
 	// A declined wait rides on the one-line form of an open item, because an
 	// item that woke on a "no" looks exactly like one that woke on a "yes"
@@ -89,14 +89,14 @@ func factProvenance(st *weave.State, f *weave.Fact, width int) string {
 	case f == nil:
 		return cDim("not yet")
 	case f.Item != "":
-		return fmt.Sprintf("made by item %s, done by %s at %s", short(f.Item, width), f.By, stamp(f.At))
+		return fmt.Sprintf("made by item %s, done by %s at %s", short(f.Item, width), actorName(f.By), stamp(f.At))
 	case f.Adapter != "":
 		return fmt.Sprintf("observed by the %s adapter at %s", f.Adapter, stamp(f.At))
 	case f.ForUser != "":
 		// A relay is the one provenance a reader must not skim past.
-		return cAsk(fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At)) + answerText(f))
+		return cAsk(fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, actorName(f.By), f.ForUser, stamp(f.At)) + answerText(f))
 	}
-	return fmt.Sprintf("asserted by %s at %s", f.By, stamp(f.At)) + answerText(f)
+	return fmt.Sprintf("asserted by %s at %s", actorName(f.By), stamp(f.At)) + answerText(f)
 }
 
 // answerText is what the asserter said along with the yes, "" if nothing.
@@ -162,9 +162,9 @@ func declineToJSON(d *weave.Decline) *declineJSON {
 // declineText is a decline in words. Like factProvenance, it is the one
 // place a relayed "no" is marked as a relay.
 func declineText(d *weave.Decline) string {
-	who := "by " + d.By
+	who := "by " + actorName(d.By)
 	if d.ForUser != "" {
-		who = fmt.Sprintf("FOR user %s by %s (relayed, not said by %s)", d.ForUser, d.By, d.ForUser)
+		who = fmt.Sprintf("FOR user %s by %s (relayed, not said by %s)", d.ForUser, actorName(d.By), d.ForUser)
 	}
 	return cBad(fmt.Sprintf("DECLINED %s at %s: %q", who, stamp(d.At), d.Text))
 }
@@ -408,16 +408,16 @@ func cmdShow(e *env, args []string) int {
 		if l.Woken {
 			how = " (woken: its last wait landed while they were live)"
 		}
-		row("doing", fmt.Sprintf("%s until %s%s", l.Holder, stamp(l.Expires), how))
+		row("doing", fmt.Sprintf("%s until %s%s", actorName(l.Holder), stamp(l.Expires), how))
 	} else {
-		row("owner", it.Owner+" (last)")
+		row("owner", actorName(it.Owner)+" (last)")
 		if end := st.LeaseEnd(it, now); end != nil {
 			row("lease", leaseEndText(end))
 		}
 	}
-	row("registered", fmt.Sprintf("%s by %s", stamp(it.At), it.By))
+	row("registered", fmt.Sprintf("%s by %s", stamp(it.At), actorName(it.By)))
 	if it.Mark != "" {
-		row(it.Mark, fmt.Sprintf("%s by %s", stamp(it.MarkAt), it.MarkBy))
+		row(it.Mark, fmt.Sprintf("%s by %s", stamp(it.MarkAt), actorName(it.MarkBy)))
 	}
 	if len(it.Waits) > 0 {
 		fmt.Fprintln(e.stdout, "  waits")

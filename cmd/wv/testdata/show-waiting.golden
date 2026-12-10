@@ -1,8 +1,8 @@
 cc9445e  update the docs
   state       waiting
   ns          acme/api
-  owner       claude:s1 (last)
-  registered  2026-03-01T12:00:05Z by claude:s1
+  owner       s1 · claude (last)
+  registered  2026-03-01T12:00:05Z by s1 · claude
   waits
-    [x] pr:acme/api#212:fixes-pushed  made by item 60ba0f9, done by claude:s1 at 2026-03-01T12:00:21Z
+    [x] pr:acme/api#212:fixes-pushed  made by item 60ba0f9, done by s1 · claude at 2026-03-01T12:00:21Z
     [ ] time:2026-03-02T00:00:00Z

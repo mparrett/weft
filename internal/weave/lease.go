@@ -257,6 +257,27 @@ func (s *State) setOwner(it *Item, owner string) {
 	s.owned[owner] = append(s.owned[owner], it.ID)
 }
 
+// Actors returns every actor the log names as a writer or an owner, sorted.
+// An owner counts though it may never have written: `register --for` names an
+// agent before that agent's first command.
+func (s *State) Actors() []string {
+	set := map[string]bool{}
+	for a := range s.seen {
+		set[a] = true
+	}
+	for a := range s.owned {
+		set[a] = true
+	}
+	out := make([]string, 0, len(set))
+	for a := range set {
+		if a != "" {
+			out = append(out, a)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // OwnedBy returns the open items whose last owner is the actor, in file order.
 func (s *State) OwnedBy(actor string) []*Item {
 	var out []*Item

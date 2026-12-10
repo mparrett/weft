@@ -49,7 +49,8 @@ func resolveHandle(dir string) (handle, source string) {
 // resolveActor returns who the log records as asserting, first match wins:
 //
 //  1. $WEAVE_ACTOR
-//  2. claude:<$CLAUDE_CODE_SESSION_ID> — a session is an agent (D7)
+//  2. <harness>:<session id>, from the harnesses table — a session is an
+//     agent (D7)
 //  3. actor= in the store config
 //  4. user:<handle>
 //
@@ -60,8 +61,8 @@ func resolveActor(dir string) (name, source string) {
 	if a := strings.TrimSpace(os.Getenv("WEAVE_ACTOR")); a != "" {
 		return a, "WEAVE_ACTOR"
 	}
-	if sid := strings.TrimSpace(os.Getenv("CLAUDE_CODE_SESSION_ID")); sid != "" {
-		return "claude:" + sid, "CLAUDE_CODE_SESSION_ID"
+	if a, src := harnessActor(); a != "" {
+		return a, src
 	}
 	if a := actor.ConfigValue(dir, "actor"); a != "" {
 		return a, "config"

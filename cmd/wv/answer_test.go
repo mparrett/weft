@@ -215,7 +215,7 @@ func TestDeclineRules(t *testing.T) {
 	}
 	// Relayed, it is marked as a relay.
 	out := r.ok("answer", "user:alex:go", "--no", "alex said no", "--for-user")
-	if !strings.Contains(out, "FOR user alex by claude:s1 (relayed") {
+	if !strings.Contains(out, "FOR user alex by s1 · claude (relayed") {
 		t.Errorf("a relayed decline is not marked:\n%s", out)
 	}
 	if ev := lastEvent(t, dir); ev.Str("for_user") != "alex" || ev.Str("source") != event.SourceInferred {
