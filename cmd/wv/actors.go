@@ -72,15 +72,19 @@ func (e *errAmbiguousAgent) Error() string {
 }
 
 // resolveAgent finds the agent actor an argument names, among the agents the
-// log knows: the full actor, a prefix of it (`codex:3a9e`), or a prefix of the
-// id alone (`3a9e`), whatever the harness. Like an item id, an unknown name
-// is errNoAgent (exit 2) and an ambiguous one errAmbiguousAgent (exit 4).
+// log knows: the full actor exactly, or an id or a prefix of one (`3a9e`),
+// whatever the harness. A full actor is never a prefix: `codex:s1` must not
+// land on `codex:s12` when s1 simply has not written yet. A whole id beats a
+// longer one it prefixes, so the short name the views print always resolves.
+// Like an item id, an unknown name is errNoAgent (exit 2) and an ambiguous one
+// errAmbiguousAgent (exit 4).
 func resolveAgent(st *weave.State, arg string) (string, error) {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
 		return "", &errNoAgent{arg}
 	}
-	var hits []string
+	full := strings.Contains(arg, ":")
+	var exact, prefixed []string
 	for _, a := range st.Actors() {
 		if agentKind(a) != "agent" {
 			continue
@@ -88,17 +92,25 @@ func resolveAgent(st *weave.State, arg string) (string, error) {
 		if a == arg {
 			return a, nil
 		}
-		subject := a
-		if !strings.Contains(arg, ":") {
-			// Without a colon the argument is an id, so it must not match on
-			// the harness name: "c" is not every claude and codex session.
-			if _, id, ok := strings.Cut(a, ":"); ok {
-				subject = id
-			}
+		if full {
+			continue
 		}
-		if strings.HasPrefix(subject, arg) {
-			hits = append(hits, a)
+		// Without a colon the argument is an id, so it must not match on the
+		// harness name: "c" is not every claude and codex session.
+		id := a
+		if _, rest, ok := strings.Cut(a, ":"); ok {
+			id = rest
 		}
+		switch {
+		case id == arg:
+			exact = append(exact, a)
+		case strings.HasPrefix(id, arg):
+			prefixed = append(prefixed, a)
+		}
+	}
+	hits := exact
+	if len(hits) == 0 {
+		hits = prefixed
 	}
 	switch len(hits) {
 	case 0:
@@ -113,7 +125,9 @@ func resolveAgent(st *weave.State, arg string) (string, error) {
 // resolveOwner is who `register --for` names: the caller when empty, a person
 // as given, else an agent the log knows. A full actor the log has never seen
 // is taken as given, since anyone may register for an agent before its first
-// command (D3); only a bare id has to resolve.
+// command (D3). A name with no colon has to resolve, even one that is a whole
+// actor (`actor=solo`): it reads exactly like a short id, and taking a
+// mistyped short id as given would hand the item to an owner that never comes.
 func resolveOwner(st *weave.State, arg, caller string) (string, error) {
 	switch {
 	case arg == "":

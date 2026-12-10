@@ -62,10 +62,36 @@ func TestAnyHarnessIsAnAgent(t *testing.T) {
 	if it := r.item(held); it.Owner != "claude:next" {
 		t.Errorf("owner after adopt: %s", it.Owner)
 	}
-	// A prefix of the full actor works too.
+	// A full actor is never a prefix: aider:0f1e9 is a session of its own
+	// that has not written yet, not aider:0f1e9999.
 	other := r.id("for aider", "--for", "aider:0f1e9")
-	if it := r.item(other); it.Owner != "aider:0f1e9999" {
-		t.Errorf("--for by actor prefix: owner %s", it.Owner)
+	if it := r.item(other); it.Owner != "aider:0f1e9" {
+		t.Errorf("--for a full actor matched as a prefix: owner %s", it.Owner)
+	}
+}
+
+// The short name the views print always resolves back, even when it is the
+// whole of an id that prefixes another.
+func TestWholeIDBeatsLongerOne(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("codex:s10")
+	r.id("s10's")
+	r.as("codex:s1")
+	mine := r.id("s1's")
+	if out := r.ok("show", mine); !strings.Contains(out, "s1 · codex") {
+		t.Fatalf("show does not print the short name:\n%s", out)
+	}
+	r.as("claude:new")
+	if out := r.ok("adopt", "s1"); !strings.Contains(out, "s1's") || strings.Contains(out, "s10's") {
+		t.Errorf("adopt s1 took the wrong session:\n%s", out)
+	}
+	// The same whole id under two harnesses is a real ambiguity.
+	r.as("aider:s10")
+	r.id("aider's")
+	r.as("claude:new")
+	if code, _, _ := r.run("adopt", "s10"); code != exitAmbiguous {
+		t.Errorf("s10 under two harnesses: exit %d, want %d", code, exitAmbiguous)
 	}
 }
 
@@ -89,6 +115,17 @@ func TestRegisterForResolves(t *testing.T) {
 	// A bare id has to resolve: it cannot say which harness it is.
 	if code, _, _ := r.run("register", "for nobody", "--for", "zzz"); code != exitNotFound {
 		t.Errorf("--for an unknown bare id: exit %d, want %d", code, exitNotFound)
+	}
+	// So does a colon-less actor (actor=solo) that has not written yet: it
+	// reads exactly like a mistyped short id.
+	if code, _, _ := r.run("register", "for solo", "--for", "solo"); code != exitNotFound {
+		t.Errorf("--for an unseen colon-less actor: exit %d, want %d", code, exitNotFound)
+	}
+	r.as("solo")
+	r.id("solo's own")
+	r.as("claude:s1")
+	if it := r.item(r.id("for solo", "--for", "solo")); it.Owner != "solo" {
+		t.Errorf("--for a known colon-less actor: owner %s", it.Owner)
 	}
 }
 

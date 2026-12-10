@@ -323,12 +323,15 @@ wv help agent
   caller's (an item with no workstream matches a caller with none). Items the
   caller last owned come first, then log order. With nothing to take it exits
   `0` with empty stdout (`null` under `--json`). `--peek` takes nothing.
-- `adopt` takes an agent the log knows: its full actor, a prefix of it, or a
-  prefix of its id alone, whatever the harness. Like an item id, an unknown
-  agent exits `2` and an ambiguous one `4`. It prints the adopted items with
-  their open asks. Adopting an agent that owns nothing writes nothing.
-  `register --for` resolves the same way, except that a person, or a full
-  actor the log has not seen yet, is taken as given.
+- `adopt` takes an agent the log knows: its full actor exactly, or its id or
+  a prefix of the id, whatever the harness. A whole id beats a longer id it
+  prefixes, so the short name the views print always resolves; a full actor
+  is never matched as a prefix. Like an item id, an unknown agent exits `2`
+  and an ambiguous one `4`. It prints the adopted items with their open asks.
+  Adopting an agent that owns nothing writes nothing. `register --for`
+  resolves the same way, except that a person, or a full actor (with a colon)
+  the log has not seen yet, is taken as given. A colon-less name the log has
+  not seen exits `2`: it reads exactly like a mistyped short id.
 - Text views print an agent as the first 8 characters of its id tagged with
   its harness (`3a9e35ae · claude`), whatever the harness; persons and
   adapters print whole. JSON always carries the full actor.
