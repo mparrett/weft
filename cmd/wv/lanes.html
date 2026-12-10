@@ -845,8 +845,9 @@ function step(by) {
   if (!raw) return;
   const v = view(raw);
   // Doing in the depots' drawn order, which is not the snapshot's: people sit
-  // below agents, and a live board keeps an agent's row.
-  const doing = [...v.doing].sort((a, b) => (depotRow[a.agent] ?? 1e9) - (depotRow[b.agent] ?? 1e9));
+  // below agents, and a live board keeps an agent's row. The fallback is
+  // layout()'s, so a holder with no depot row is reached where it is drawn.
+  const doing = [...v.doing].sort((a, b) => (depotRow[a.agent] ?? 0) - (depotRow[b.agent] ?? 0));
   const ids = [...v.lanes.flatMap(l => l.items), ...v.ready, ...doing.flatMap(d => d.items)].map(i => i.id);
   if (!ids.length) return;
   const at = ids.indexOf(hashList("sel")[0]);
@@ -868,7 +869,7 @@ document.addEventListener("keydown", ev => {
     "?": () => keyCard(),
     s: () => { const ks = Object.keys(SORTS), n = ks[(ks.indexOf(sortOf()) + 1) % ks.length]; setHash("sort", n === "busiest" ? [] : [n]); },
     S: () => setHash("rev", reversed() ? [] : ["1"]),
-    n: () => step(1), p: () => step(-1), ArrowRight: () => step(1), ArrowLeft: () => step(-1),
+    n: () => step(1), p: () => step(-1),
     // Innermost first: the search box, then the key card, then the panel.
     Escape: () => {
       if (finder.isOpen()) finder.close();
@@ -877,6 +878,9 @@ document.addEventListener("keydown", ev => {
     },
   };
   keys.x = keys.Escape;
+  // The arrows step cards only when nothing else wants them: not with Shift,
+  // and not while focus is in the control row, which they scroll.
+  if (!ev.shiftKey && !ev.target.closest?.(".controls")) { keys.ArrowRight = () => step(1); keys.ArrowLeft = () => step(-1); }
   const act = keys[ev.key];
   if (!act) return;
   ev.preventDefault();
