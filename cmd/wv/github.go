@@ -441,16 +441,16 @@ func cmdObserve(e *env, args []string) int {
 		printJSON(e, out)
 	} else {
 		for _, l := range out {
-			state := "not yet"
+			state := cDim("not yet")
 			switch {
 			case l.Error != "":
-				state = "not checked"
+				state = cBad("not checked")
 			case l.Met:
-				state = "true"
+				state = cGood("true")
 			case l.Dead:
-				state = "dead"
+				state = cBad("dead")
 			}
-			fmt.Fprintf(e.stdout, "%s  %s  %s\n", l.Fact, state, l.Detail)
+			fmt.Fprintf(e.stdout, "%s  %s  %s\n", cFact(l.Fact), state, l.Detail)
 		}
 	}
 	for _, l := range out {

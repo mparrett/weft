@@ -418,10 +418,10 @@ func cmdAssert(e *env, args []string) int {
 	width := idWidth(st)
 	if already {
 		fmt.Fprintf(e.stderr, "wv: already true; nothing written\n")
-		fmt.Fprintf(e.stdout, "%s  %s\n", fact, factProvenance(st, f, width))
+		fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), factProvenance(st, f, width))
 		return exitOK
 	}
-	fmt.Fprintf(e.stdout, "%s  %s\n", fact, factProvenance(st, f, width))
+	fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), factProvenance(st, f, width))
 	// `wv assert` is for facts no item makes (D4). An open maker is not an
 	// error, but the asserter should know someone's work was about to say this.
 	for _, m := range st.Makers(fact) {

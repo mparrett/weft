@@ -59,16 +59,16 @@ func leaseEndText(end *weave.LeaseEnd) string {
 // sends the reader to a second command.
 func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string {
 	state := st.StateOf(it, now)
-	line := fmt.Sprintf("%s  %-9s  %s  [%s]", short(it.ID, width), state, it.Title, it.NS)
+	line := fmt.Sprintf("%s  %s  %s  %s", cID(short(it.ID, width)), cState(state, 9), it.Title, cDim("["+it.NS+"]"))
 	if unmet := st.Unmet(it, now); state == weave.StateWaiting {
 		names := make([]string, 0, len(unmet))
 		for _, w := range unmet {
-			names = append(names, w.Fact)
+			names = append(names, cFact(w.Fact))
 		}
 		line += "  <- " + strings.Join(names, ", ")
 	}
 	if l := st.LeaseOf(it, now); l != nil {
-		line += fmt.Sprintf("  @ %s until %s", l.Holder, stamp(l.Expires))
+		line += fmt.Sprintf("  @ %s %s", cWho(l.Holder), cDim("until "+stamp(l.Expires)))
 	}
 	return line
 }
@@ -79,20 +79,21 @@ func itemLine(st *weave.State, it *weave.Item, width int, now time.Time) string 
 func factProvenance(st *weave.State, f *weave.Fact, width int) string {
 	switch {
 	case f == nil:
-		return "not yet"
+		return cDim("not yet")
 	case f.Item != "":
 		return fmt.Sprintf("made by item %s, done by %s at %s", short(f.Item, width), f.By, stamp(f.At))
 	case f.Adapter != "":
 		return fmt.Sprintf("observed by the %s adapter at %s", f.Adapter, stamp(f.At))
 	case f.ForUser != "":
-		return fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At))
+		// A relay is the one provenance a reader must not skim past.
+		return cAsk(fmt.Sprintf("asserted FOR user %s by %s (relayed, not asserted by %s) at %s", f.ForUser, f.By, f.ForUser, stamp(f.At)))
 	}
 	return fmt.Sprintf("asserted by %s at %s", f.By, stamp(f.At))
 }
 
 func printEffects(e *env, st *weave.State, before map[string]string, asserted []string, width int, now time.Time) {
 	for _, f := range asserted {
-		fmt.Fprintf(e.stdout, "  asserted  %s\n", f)
+		fmt.Fprintf(e.stdout, "  asserted  %s\n", cFact(f))
 	}
 	for _, it := range woken(st, before, now) {
 		fmt.Fprintf(e.stdout, "  woke      %s\n", itemLine(st, it, width, now))
@@ -331,8 +332,8 @@ func cmdShow(e *env, args []string) int {
 	}
 	width := idWidth(st)
 	row := func(k, v string) { fmt.Fprintf(e.stdout, "  %-11s %s\n", k, v) }
-	fmt.Fprintf(e.stdout, "%s  %s\n", short(it.ID, width), it.Title)
-	row("state", st.StateOf(it, now))
+	fmt.Fprintf(e.stdout, "%s  %s\n", cID(short(it.ID, width)), cWho(it.Title))
+	row("state", cState(st.StateOf(it, now), 0))
 	row("ns", it.NS)
 	if it.Workstream != "" {
 		row("workstream", it.Workstream)
@@ -358,20 +359,20 @@ func cmdShow(e *env, args []string) int {
 		for _, w := range it.Waits {
 			box, detail := "[ ]", ""
 			if st.Met(w.Fact, now) {
-				box = "[x]"
+				box = cGood("[x]")
 				if f := st.Facts[w.Fact]; f != nil {
 					detail = "  " + factProvenance(st, f, width)
 				}
 			} else if w.Ask != "" {
-				detail = fmt.Sprintf("  ask: %s", w.Ask)
+				detail = "  " + cAsk("ask: "+w.Ask)
 			}
-			fmt.Fprintf(e.stdout, "    %s %s%s\n", box, w.Fact, detail)
+			fmt.Fprintf(e.stdout, "    %s %s%s\n", box, cFact(w.Fact), detail)
 		}
 	}
 	if len(it.Makes) > 0 {
 		fmt.Fprintln(e.stdout, "  makes")
 		for _, m := range it.Makes {
-			fmt.Fprintf(e.stdout, "    %s  %s\n", m, factProvenance(st, st.Facts[m], width))
+			fmt.Fprintf(e.stdout, "    %s  %s\n", cFact(m), factProvenance(st, st.Facts[m], width))
 		}
 	}
 	return exitOK

@@ -273,7 +273,7 @@ func cmdNext(e *env, args []string) int {
 		// forgets an item it holds.
 		for _, mine := range st.OwnedBy(by) {
 			if l := st.LeaseOf(mine, now); l != nil && l.Holder == by && mine != it {
-				fmt.Fprintf(e.stderr, "wv: you are already doing %s\n", itemLine(st, mine, width, now))
+				fmt.Fprintf(e.stderr, "wv: you are already doing %s\n", unpainted(itemLine(st, mine, width, now)))
 			}
 		}
 	}
@@ -363,7 +363,7 @@ func cmdAdopt(e *env, args []string) int {
 		// waiting to hear, and the new one has no other way to know.
 		for _, w := range st.Unmet(it, now) {
 			if w.Ask != "" {
-				fmt.Fprintf(e.stdout, "    %s  ask: %s\n", w.Fact, w.Ask)
+				fmt.Fprintf(e.stdout, "    %s  %s\n", cFact(w.Fact), cAsk("ask: "+w.Ask))
 			}
 		}
 	}

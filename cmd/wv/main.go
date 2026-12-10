@@ -88,6 +88,10 @@ func init() {
 }
 
 func main() {
+	// Decided here, once, for the process's real stdout. run and runAt never
+	// touch it: they are called concurrently in tests, and a test that leaves
+	// WEAVE_COLOR exported must not paint its own buffers.
+	painting = wantColour(os.Stdout)
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
