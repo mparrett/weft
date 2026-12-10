@@ -726,8 +726,12 @@ const finder = (() => {
     else return;
     ev.preventDefault(); ev.stopPropagation();
   });
-  // Leaving the box by clicking elsewhere closes it, as Esc does.
-  input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) close(); }, 0));
+  // A click outside the box closes it, as Esc does. Not on blur: dragging the
+  // list's scrollbar or clicking the box's padding takes focus off the input
+  // without meaning to leave, and would throw the query away.
+  document.addEventListener("mousedown", ev => { if (!box.hidden && !box.contains(ev.target)) close(); });
+  box.addEventListener("mousedown", ev => { if (ev.target !== input && !ev.target.closest(".hits")) ev.preventDefault(); });
+  box.addEventListener("mouseup", () => { if (!box.hidden) input.focus(); });
   function open() { keyCard(false); box.hidden = false; input.value = ""; cur = 0; render(); input.focus(); }
   function close() { box.hidden = true; input.blur(); }
   return { open, close, isOpen: () => !box.hidden, refresh: () => { if (!box.hidden) render(); } };
