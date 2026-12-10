@@ -445,12 +445,18 @@ func cmdAnswer(name string) func(*env, []string) int {
 		}
 		f := st.Facts[fact]
 		if *asJSON {
+			// Only a decline this call wrote: an earlier one, reported here,
+			// would read as this caller's reason having landed.
+			var declined *declineJSON
+			if no && !already {
+				declined = declineToJSON(st.Declined[fact])
+			}
 			printJSON(e, struct {
 				Fact     factJSON     `json:"fact"`
 				Asserted bool         `json:"asserted"`
 				Declined *declineJSON `json:"declined,omitempty"`
 				Woken    []itemJSON   `json:"woken"`
-			}{factToJSON(fact, f), !no && !already, declineToJSON(st.Declined[fact]), wokenJSON(st, before, now)})
+			}{factToJSON(fact, f), !no && !already, declined, wokenJSON(st, before, now)})
 			return exitOK
 		}
 		width := idWidth(st)

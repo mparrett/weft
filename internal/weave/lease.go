@@ -114,30 +114,41 @@ func (s *State) wakeTime(it *Item, now time.Time) (t time.Time, ok bool) {
 	if !it.released.IsZero() {
 		t, ok = it.released, true
 	}
-	for _, w := range it.Waits {
-		var met time.Time
-		if w.Declined != nil {
-			// A decline is a landing too: the wait stopped holding the item
-			// then, whether or not the fact came true later.
-			met = w.Declined.At
-		} else if n := ParseFact(w.Fact); n.Kind == KindTime {
-			if n.When.IsZero() || now.Before(n.When) {
-				return time.Time{}, false
-			}
-			met = n.When
-		} else if f := s.Facts[w.Fact]; f != nil {
-			met = f.At
-		} else {
+	for i := range it.Waits {
+		met, landed := s.landed(&it.Waits[i], now)
+		if !landed {
 			return time.Time{}, false
 		}
-		if met.Before(w.At) {
-			continue
-		}
-		if !ok || met.After(t) {
+		if !met.IsZero() && (!ok || met.After(t)) {
 			t, ok = met, true
 		}
 	}
 	return t, ok
+}
+
+// landed reports whether a wait has stopped holding its item by now, and
+// when. The time is zero for a wait whose fact was already true when it was
+// added: it never held the item, so it woke nothing.
+func (s *State) landed(w *Wait, now time.Time) (time.Time, bool) {
+	var met time.Time
+	if w.Declined != nil {
+		// A decline is a landing too: the wait stopped holding the item
+		// then, whether or not the fact came true later.
+		met = w.Declined.At
+	} else if n := ParseFact(w.Fact); n.Kind == KindTime {
+		if n.When.IsZero() || now.Before(n.When) {
+			return time.Time{}, false
+		}
+		met = n.When
+	} else if f := s.Facts[w.Fact]; f != nil {
+		met = f.At
+	} else {
+		return time.Time{}, false
+	}
+	if met.Before(w.At) {
+		return time.Time{}, true
+	}
+	return met, true
 }
 
 // LeaseOf returns the live lease on an item at now, or nil. Expiry is computed
@@ -218,7 +229,11 @@ func (s *State) lastLease(it *Item, now time.Time) *Lease {
 		l = &Lease{Holder: it.Owner, At: t, Expires: t.Add(it.ttl()), Woken: true}
 	}
 	out := *l
-	out.Length = l.Expires.Sub(l.At)
+	// An adopted lease carries the length it was first taken with; its own
+	// At and Expires only span what was left at the adoption.
+	if out.Length == 0 {
+		out.Length = l.Expires.Sub(l.At)
+	}
 	// Every renewal the holder wrote while the lease was live extends it, by
 	// the lease's own length from the renewal. The expiry the renewal itself
 	// recorded is the renewing caller's default TTL, which would turn a lease
@@ -293,7 +308,7 @@ func (s *State) applyLease(e event.Event, at time.Time) {
 		// time they had left, and waiting items will wake to the new owner.
 		for _, it := range s.OwnedBy(from) {
 			if l := s.LeaseOf(it, at); l != nil {
-				it.lease = &Lease{Holder: to, At: at, Expires: l.Expires}
+				it.lease = &Lease{Holder: to, At: at, Expires: l.Expires, Length: l.Length}
 				it.leaseEventAt = at
 			}
 			s.setOwner(it, to)

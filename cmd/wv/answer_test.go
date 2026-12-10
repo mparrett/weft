@@ -386,3 +386,60 @@ func TestAShortLeaseDoesNotRenewOnEveryCall(t *testing.T) {
 		t.Error("calls in the first sixth of a 10m lease wrote renewals")
 	}
 }
+
+// Dropping a wait that already landed must not take the wake with it: the
+// owner who was handed the item keeps it.
+func TestUnwaitingALandedWaitKeepsTheWokenLease(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	no := r.id("declined", "--wait", "user:alex:go")
+	yes := r.id("approved", "--wait", "user:alex:fine")
+	r.as("user:alex")
+	r.at(5 * time.Minute)
+	r.ok("answer", "user:alex:go", "--no", "no")
+	r.ok("assert", "user:alex:fine")
+	r.as("claude:s1")
+	for id, fact := range map[string]string{no: "user:alex:go", yes: "user:alex:fine"} {
+		r.ok("unwait", id, fact)
+		if it := r.item(id); it.State != "doing" || it.Lease == nil || it.Lease.Holder != "claude:s1" || len(it.Waits) != 0 {
+			t.Errorf("after unwaiting %s: %s, lease %+v", fact, it.State, it.Lease)
+		}
+	}
+}
+
+// An adopted lease keeps the length it was taken with, so the new session's
+// renewals put it a full length out, not just what was left.
+func TestAdoptedLeaseKeepsItsLength(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("job", "--take")
+	r.as("claude:s2")
+	r.at(24 * time.Minute)
+	r.ok("adopt", "claude:s1")
+	if it := r.item(id); it.Lease == nil || it.Lease.Holder != "claude:s2" || it.Lease.TTLSeconds != 1800 {
+		t.Fatalf("adopted lease: %+v", it.Lease)
+	}
+	r.at(29 * time.Minute)
+	r.ok("mine")
+	r.at(50 * time.Minute)
+	if got := r.state(id); got != "doing" {
+		t.Errorf("an adopted lease renewed at 29m was gone by 50m: %s", got)
+	}
+}
+
+// A decline that wrote nothing must not report an earlier one as its own.
+func TestDeclineJSONReportsOnlyItsOwnDecline(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.id("push", "--wait", "user:alex:go")
+	r.as("user:alex")
+	type out struct {
+		Declined *declineJSON `json:"declined"`
+	}
+	if o := decode[out](t, r.ok("answer", "user:alex:go", "--no", "not yet", "--json")); o.Declined == nil || o.Declined.Text != "not yet" {
+		t.Errorf("first decline: %+v", o.Declined)
+	}
+	if o := decode[out](t, r.ok("answer", "user:alex:go", "--no", "use the other branch", "--json")); o.Declined != nil {
+		t.Errorf("a decline that wrote nothing reported %+v", o.Declined)
+	}
+}

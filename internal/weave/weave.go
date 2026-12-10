@@ -253,9 +253,16 @@ func (s *State) Apply(e event.Event) error {
 				continue
 			}
 			// Dropping a wait that was holding the item is a landing, like
-			// the fact coming true: if nothing else holds it, it wakes.
-			if s.holds(&it.Waits[i], at) && at.After(it.released) {
-				it.released = at
+			// the fact coming true: if nothing else holds it, it wakes. A
+			// wait that had already landed (met, or declined) takes its
+			// landing with it otherwise, and the owner it woke to would lose
+			// the item for tidying up.
+			landed := at
+			if !s.holds(&it.Waits[i], at) {
+				landed, _ = s.landed(&it.Waits[i], at)
+			}
+			if landed.After(it.released) {
+				it.released = landed
 			}
 			it.Waits = append(it.Waits[:i], it.Waits[i+1:]...)
 			break
