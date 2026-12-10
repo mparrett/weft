@@ -1,5 +1,12 @@
 # weave (`wv`)
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="weave-logo-dark.png">
+    <img src="weave-logo.png" alt="weave" width="220">
+  </picture>
+</p>
+
 A companion binary to weft. weft records claims about work; weave records what
 that work is **waiting on**, so that "what is waiting on me" and "who do I talk
 to about X" have mechanical answers.
