@@ -195,10 +195,10 @@ func TestUserFactNeedsTheUserOrTheFlag(t *testing.T) {
 	}
 
 	out := r.ok("assert", "user:alex:go", "--for-user")
-	if !strings.Contains(out, "FOR user alex by claude:s1") {
+	if !strings.Contains(out, "FOR user alex by s1 · claude") {
 		t.Errorf("assert output does not mark the relay:\n%s", out)
 	}
-	if show := r.ok("show", item); !strings.Contains(show, "FOR user alex by claude:s1") {
+	if show := r.ok("show", item); !strings.Contains(show, "FOR user alex by s1 · claude") {
 		t.Errorf("show does not mark the relayed fact:\n%s", show)
 	}
 	last := lastEvent(t, dir)

@@ -99,7 +99,7 @@ func printWaiters(e *env, st *weave.State, p *weave.Pending, width int, now time
 		if n := len(st.Unmet(it, now)); n > 1 {
 			also = fmt.Sprintf("  (+%d other waits)", n-1)
 		}
-		fmt.Fprintf(e.stdout, "    %s  %s  %s  held by %s%s\n", cID(short(it.ID, width)), it.Title, cDim("["+it.NS+"]"), cWho(st.Holder(it, now)), cDim(also))
+		fmt.Fprintf(e.stdout, "    %s  %s  %s  held by %s%s\n", cID(short(it.ID, width)), it.Title, cDim("["+it.NS+"]"), cWho(actorName(st.Holder(it, now))), cDim(also))
 		if ask := it.Ask(p.Fact); ask != "" {
 			fmt.Fprintf(e.stdout, "        %s\n", cAsk("ask: "+ask))
 		}
@@ -180,7 +180,7 @@ func cmdMine(e *env, args []string) int {
 				if ps := st.Producers(w.Fact, now); len(ps) > 0 {
 					names := make([]string, 0, len(ps))
 					for _, p := range ps {
-						names = append(names, cWho(p.Who))
+						names = append(names, cWho(actorName(p.Who)))
 					}
 					who = strings.Join(names, ", ")
 				}
@@ -279,9 +279,9 @@ func cmdWho(e *env, args []string) int {
 	for _, pr := range producers {
 		switch pr.Kind {
 		case weave.ProducerItem:
-			fmt.Fprintf(e.stdout, "    %s, by finishing %s\n", cWho(pr.Who), itemLine(st, pr.Item, width, now))
+			fmt.Fprintf(e.stdout, "    %s, by finishing %s\n", cWho(actorName(pr.Who)), itemLine(st, pr.Item, width, now))
 		case weave.ProducerUser:
-			fmt.Fprintf(e.stdout, "    %s, by asserting it\n", cWho(pr.Who))
+			fmt.Fprintf(e.stdout, "    %s, by asserting it\n", cWho(actorName(pr.Who)))
 		case weave.ProducerAdapter:
 			fmt.Fprintf(e.stdout, "    the %s adapter, by observing it\n", pr.Who)
 		default:

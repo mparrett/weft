@@ -155,7 +155,7 @@ func usage(w io.Writer) {
 	for _, name := range names {
 		fmt.Fprintf(w, "  %-9s %s\n", name, commands[name].summary)
 	}
-	fmt.Fprintf(w, "\nwv help agent   orientation for an agent, ready to paste into CLAUDE.md\n")
+	fmt.Fprintf(w, "\nwv help agent   orientation for an agent, ready to paste into your agent's instructions file (CLAUDE.md, AGENTS.md, …)\n")
 	fmt.Fprintf(w, "docs: docs/WEAVE.md\n")
 }
 
@@ -207,10 +207,12 @@ func codeFor(err error) int {
 	var nf *weave.ErrNotFound
 	var amb *weave.ErrAmbiguous
 	var rej *rejected
+	var noAgent *errNoAgent
+	var ambAgent *errAmbiguousAgent
 	switch {
-	case errors.As(err, &nf):
+	case errors.As(err, &nf), errors.As(err, &noAgent):
 		return exitNotFound
-	case errors.As(err, &amb):
+	case errors.As(err, &amb), errors.As(err, &ambAgent):
 		return exitAmbiguous
 	case errors.As(err, &rej):
 		return exitRejected

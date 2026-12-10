@@ -307,32 +307,40 @@ func cmdAdopt(e *env, args []string) int {
 		return code
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
-		fmt.Fprintln(e.stderr, "usage: wv adopt <old-session-id>")
+		fmt.Fprintln(e.stderr, "usage: wv adopt <old-session>")
 		return exitUsage
 	}
-	from := strings.TrimSpace(fs.Arg(0))
-	if !strings.Contains(from, ":") {
-		from = "claude:" + from
+	arg := strings.TrimSpace(fs.Arg(0))
+	if weave.IsUser(arg) {
+		return fail(e, exitRejected, *asJSON, reject("%s is a person, not a session; a person's items are not adopted", arg))
 	}
 	s, dir, err := openStore()
 	if err != nil {
 		return fail(e, exitStore, *asJSON, err)
 	}
 	by, _ := resolveActor(dir)
-	switch {
-	case from == by:
-		return fail(e, exitRejected, *asJSON, reject("%s is you", from))
-	case weave.IsUser(from):
-		return fail(e, exitRejected, *asJSON, reject("%s is a person, not a session; a person's items are not adopted", from))
+	if arg == by {
+		// Checked before resolving: a caller that has not written yet is not
+		// in the log, and "no such agent" would be the wrong answer.
+		return fail(e, exitRejected, *asJSON, reject("%s is you", actorName(by)))
 	}
 	now := e.now()
 
 	var st *weave.State
 	var adopted []*weave.Item
+	var from string
 	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
 		var err error
 		if st, err = e.foldState(fold); err != nil {
 			return nil, err
+		}
+		// Resolved against the log, never by assuming a harness: the old
+		// session may have run under any of them.
+		if from, err = resolveAgent(st, arg); err != nil {
+			return nil, err
+		}
+		if from == by {
+			return nil, reject("%s is you", actorName(from))
 		}
 		if adopted = st.OwnedBy(from); len(adopted) == 0 {
 			return nil, nil
@@ -356,7 +364,7 @@ func cmdAdopt(e *env, args []string) int {
 		return exitOK
 	}
 	if len(adopted) == 0 {
-		fmt.Fprintf(e.stderr, "wv: %s owns no open items; nothing written\n", from)
+		fmt.Fprintf(e.stderr, "wv: %s owns no open items; nothing written\n", actorName(from))
 		return exitOK
 	}
 	width := idWidth(st)

@@ -51,7 +51,7 @@ func TestWaitingRanksByReleasesThenAge(t *testing.T) {
 	}
 
 	text := r.ok("waiting")
-	for _, want := range []string{"user:alex:big  releases 2 of 2 waiting", "ask: which design?", "held by claude:s1", "(+1 other waits)"} {
+	for _, want := range []string{"user:alex:big  releases 2 of 2 waiting", "ask: which design?", "held by s1 · claude", "(+1 other waits)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("waiting output missing %q:\n%s", want, text)
 		}
@@ -86,7 +86,7 @@ func TestWhoDerivesProducers(t *testing.T) {
 		t.Errorf("waiters: %+v", who.Waiters)
 	}
 	text := r.ok("who", "thing:built")
-	for _, want := range []string{"not yet", "claude:s1, by finishing", "build the thing", "held by claude:s2", "ask: when will it land?"} {
+	for _, want := range []string{"not yet", "s1 · claude, by finishing", "build the thing", "held by s2 · claude", "ask: when will it land?"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("who output missing %q:\n%s", want, text)
 		}
@@ -129,7 +129,7 @@ func TestWhoMarksARelayedFact(t *testing.T) {
 	scratch(t)
 	r := newRunner(t)
 	r.ok("assert", "user:alex:go", "--for-user")
-	if out := r.ok("who", "user:alex:go"); !strings.Contains(out, "FOR user alex by claude:s1") {
+	if out := r.ok("who", "user:alex:go"); !strings.Contains(out, "FOR user alex by s1 · claude") {
 		t.Errorf("who does not mark the relay:\n%s", out)
 	}
 	got := decode[struct {

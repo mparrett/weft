@@ -1,6 +1,7 @@
 # weave, for agents
 
-Paste this into a project's `CLAUDE.md` / `AGENTS.md`, or load it as a skill.
+Paste this into your agent's instructions file (`CLAUDE.md`, `AGENTS.md`, …),
+or load it as a skill.
 `wv help agent` prints it, so it ships with the binary.
 
 `wv` keeps **items**: things that need doing, each owned by one agent or
@@ -28,7 +29,8 @@ wv register "write the migration" --make migration:written --take
 `--wait fact=question` attaches the question to the wait, so whoever can answer
 sees what you are asking. `--triage` is for things you found but cannot place:
 it waits on the operator saying what it is. `--take` starts you on it now.
-`--for claude:<session>` registers it for someone else.
+`--for <agent>` registers it for someone else: a full actor, or the start of
+a session id the log already knows.
 
 ## Fact names
 
@@ -178,8 +180,12 @@ writes nothing, so a script can be re-run.
 
 ## Who you are
 
-`wv env` prints it. Your actor is `claude:<session id>` inside Claude Code,
-else `user:<handle>`. Set `WEAVE_ACTOR`, `WEAVE_HANDLE`, `WEAVE_NS` or
+`wv env` prints it. An agent's actor is `<harness>:<session id>`, a person's
+`user:<handle>`. `wv` recognizes some harnesses by their environment (inside
+Claude Code you are `claude:<session id>`); in any other, set
+`WEAVE_ACTOR=<harness>:<session id>` once. Text output shortens an agent to
+the start of its id and its harness (`3a9e35ae · claude`), and that short id
+is what `wv adopt` and `--for` accept. Set `WEAVE_ACTOR`, `WEAVE_HANDLE`, `WEAVE_NS` or
 `WEAVE_WORKSTREAM` to override; `--ns` and `--workstream` do the same for one
 command. The store is `$WEAVE_HOME`, by default `~/.weave`. It is not weft's
 store, and `wv` never writes there.

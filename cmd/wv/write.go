@@ -86,10 +86,8 @@ func cmdRegister(e *env, args []string) int {
 		return fail(e, exitStore, *asJSON, err)
 	}
 	by, _ := resolveActor(dir)
-	owner := strings.TrimSpace(*forWho)
-	if owner == "" {
-		owner = by
-	}
+	forArg := strings.TrimSpace(*forWho)
+	var owner string // resolved under the lock, against the log it lands on
 	space := strings.TrimSpace(*nsFlag)
 	if space == "" {
 		space, _ = resolveNS(dir)
@@ -123,6 +121,9 @@ func cmdRegister(e *env, args []string) int {
 	err = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
 		var err error
 		if st, err = e.foldState(fold); err != nil {
+			return nil, err
+		}
+		if owner, err = resolveOwner(st, forArg, by); err != nil {
 			return nil, err
 		}
 		// An item's id is the hash of its item.add, and nothing in that event

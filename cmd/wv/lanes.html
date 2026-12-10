@@ -117,6 +117,7 @@
   <button id="replay" hidden>replay last change</button>
   <span class="meta" id="live"></span>
 </header>
+<div class="controls" id="controls"></div>
 <div class="legend">
   <span><i class="user"></i>a person answers it</span>
   <span><i class="gh"></i>checked on GitHub</span>
@@ -126,7 +127,6 @@
   <span><b></b>card colour: the agent that owns it</span>
   <span>click a bold column to open its group, a card for its details</span>
 </div>
-<div class="controls" id="controls"></div>
 <aside id="panel" hidden></aside>
 <div id="wrap"><div id="stage"></div></div>
 <noscript>This page needs JavaScript to draw the snapshot embedded in it.</noscript>
@@ -149,7 +149,15 @@ const DATA = /*BOARD_DATA*/null;
 
 // ---------- helpers ----------
 const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = String(text); return n; };
-const short = id => String(id || "").replace(/^claude:/, "").replace(/^user:/, "");
+// An agent is the start of its id tagged with its harness, whatever the
+// harness (`3a9e35ae · claude`); a person is their handle; anything else whole.
+const short = id => {
+  const s = String(id || "");
+  if (s.startsWith("user:")) return s.slice(5);
+  const i = s.indexOf(":");
+  if (i <= 0 || s.startsWith("adapter:")) return s;
+  return s.slice(i + 1, i + 9) + " · " + s.slice(0, i);
+};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const HUES = ["#e0736a", "#5b9be0", "#55b585", "#e0b84a", "#b088e0", "#4fb5b5"];
 const factColor = c => c.dead || c.orphan ? "var(--bad)" : c.fact.startsWith("user:") ? "var(--user)"
@@ -190,7 +198,7 @@ function toggleGroup(g) {
 // dimension are alternatives, dimensions narrow each other.
 const DIMS = {
   repo: { label: "repo", of: it => [it.ns] },
-  agent: { label: "agent", of: it => [(it.lease && it.lease.holder) || it.owner], show: v => short(v).slice(0, 8) },
+  agent: { label: "agent", of: it => [(it.lease && it.lease.holder) || it.owner], show: short },
   ws: { label: "workstream", of: it => it.workstream ? [it.workstream] : [] },
   on: { label: "waiting on", of: it => (it.waits || []).filter(w => !w.met && !w.declined).map(w => groupOf(w.fact) || w.fact) },
 };
@@ -419,8 +427,12 @@ function depotEl(a, G) {
   if (!e) { e = el["depot\u0000" + a.id] = make("div", "depot"); e.append(make("div", "n"), make("div", "s")); stage.appendChild(e); }
   e.style.setProperty("--c", hueOf(a.id));
   e.style.transform = `translate(${G.DEPOT}px, ${G.row(depotRow[a.id]) - 20}px)`;
-  e.querySelector(".n").textContent = short(a.id);
-  e.querySelector(".s").textContent = a.kind === "user" ? "person" : a.live ? "agent" : "agent · quiet";
+  // The card is too narrow for "<id> · <harness>" on one line, so the
+  // harness moves to the line under the name, where "agent" was.
+  const [id, harness] = short(a.id).split(" · ");
+  e.querySelector(".n").textContent = a.kind === "agent" && harness ? id : short(a.id);
+  const kind = a.kind === "user" ? "person" : a.kind === "agent" && harness ? harness + " agent" : "agent";
+  e.querySelector(".s").textContent = a.kind !== "user" && !a.live ? kind + " · quiet" : kind;
   e.classList.toggle("quiet", a.kind === "agent" && !a.live);
   return e;
 }

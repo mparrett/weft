@@ -2,10 +2,10 @@
   state       done
   ns          acme/api
   workstream  auth
-  owner       claude:s1 (last)
-  registered  2026-03-01T12:00:02Z by claude:s1
-  done        2026-03-01T12:00:21Z by claude:s1
+  owner       s1 · claude (last)
+  registered  2026-03-01T12:00:02Z by s1 · claude
+  done        2026-03-01T12:00:21Z by s1 · claude
   waits
-    [x] user:alex:approve-push  asserted FOR user alex by claude:s1 (relayed, not asserted by alex) at 2026-03-01T12:00:19Z
+    [x] user:alex:approve-push  asserted FOR user alex by s1 · claude (relayed, not asserted by alex) at 2026-03-01T12:00:19Z
   makes
-    pr:acme/api#212:fixes-pushed  made by item 60ba0f9, done by claude:s1 at 2026-03-01T12:00:21Z
+    pr:acme/api#212:fixes-pushed  made by item 60ba0f9, done by s1 · claude at 2026-03-01T12:00:21Z

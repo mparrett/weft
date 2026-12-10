@@ -58,7 +58,12 @@ own and appear in no weft log.
   for its last owner if that session is live, else to ready.
 - **D7 Identity.** Session id = agent. A session that clears its context is a
   new agent (its context is gone too); `wv adopt <old-id>` hands over leases
-  and asks. Subagents never hold leases.
+  and asks. Subagents never hold leases. An actor is `user:<handle>` (a
+  person) or `<harness>:<id>` (an agent session). The harness name is only a
+  prefix: no code path interprets it or checks for a particular one, so an
+  unrecognized harness takes part on equal terms through `WEAVE_ACTOR`. Why:
+  weave is for every agent on the machine, and a rule keyed to one vendor
+  quietly demotes the rest.
 - **D8 Names.** World facts are `<weft-style ref>[@version]:<predicate>`, e.g.
   `gh:o/r#212@b2:ci-green`; pinning to the head commit is what turns review
   loops into fresh facts instead of cycles. Fact names never require weft to be
@@ -318,9 +323,18 @@ wv help agent
   caller's (an item with no workstream matches a caller with none). Items the
   caller last owned come first, then log order. With nothing to take it exits
   `0` with empty stdout (`null` under `--json`). `--peek` takes nothing.
-- `adopt` takes a session id (`claude:` is assumed) or a full actor name, and
-  prints the adopted items with their open asks. Adopting an agent that owns
-  nothing writes nothing.
+- `adopt` takes an agent the log knows: its full actor exactly, or its id or
+  a prefix of the id, whatever the harness. A whole id beats a longer id it
+  prefixes, so the short name the views print always resolves; a full actor
+  is never matched as a prefix. Like an item id, an unknown agent exits `2`
+  and an ambiguous one `4`. It prints the adopted items with their open asks.
+  Adopting an agent that owns nothing writes nothing. `register --for`
+  resolves the same way, except that a person, or a full actor (with a colon)
+  the log has not seen yet, is taken as given. A colon-less name the log has
+  not seen exits `2`: it reads exactly like a mistyped short id.
+- Text views print an agent as the first 8 characters of its id tagged with
+  its harness (`3a9e35ae · claude`), whatever the harness; persons and
+  adapters print whole. JSON always carries the full actor.
 - `mine` lists the caller's open items: doing, then ready, then waiting, each
   waiting item with who can make each of its unmet facts true. It is where an
   agent sees that something woke.
@@ -361,8 +375,12 @@ wv help agent
 - Asserting a fact that is already true, repeating a wait, and repeating a mark
   all exit `0` and append nothing.
 
-Identity: the actor is `$WEAVE_ACTOR`, else `claude:<$CLAUDE_CODE_SESSION_ID>`,
-else `actor=` in `<store>/config`, else `user:<handle>`. The handle is
+Identity: the actor is `$WEAVE_ACTOR`, else `<harness>:<session id>` from the
+first row of the detection table (`cmd/wv/actors.go`) whose variable is set —
+one row today, `CLAUDE_CODE_SESSION_ID` → `claude` — else `actor=` in
+`<store>/config`, else `user:<handle>`. A harness with no row sets
+`WEAVE_ACTOR=<harness>:<session>`; a row is added only for a variable the
+harness is known to set per session. `wv env` names the variable that matched. The handle is
 `$WEAVE_HANDLE`, else `handle=` in the config, else `$USER`. The session comes
 before the configured actor so that an operator's config does not relabel every
 session on the machine as the operator. The repo is `--ns`, else `$WEAVE_NS`,
