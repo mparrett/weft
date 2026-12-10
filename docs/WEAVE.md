@@ -82,8 +82,13 @@ own and appear in no weft log.
   are cars driving left to right; each unmet fact is a column; cars that wait
   on the same set of facts share a lane, with a barrier in each column of that
   set; then a ready lot, then each agent's bay (doing), then done. An assertion
-  lifts its whole column. Read-only: the page shows the log, it never writes to
-  it.
+  lifts its whole column. One person's facts (`user:<handle>`), one
+  repository's pull requests (`pr:<owner/repo>`) and all `time:` facts fold
+  into one column per group once a group has two or more; a click opens it.
+  Filters (repo, agent, workstream, what an item waits on) pick items, and the
+  columns follow from what is left; a click on an item opens its details.
+  Open groups, filters and the selected item live in the URL fragment.
+  Read-only: the page shows the log, it never writes to it.
 
 **Deferred.** Grants (time-boxed "you may assert `user:alex:*` for me"),
 capacity facts, either-or auto-cancel, an item driving toward someone else's
