@@ -363,7 +363,7 @@ func cmdAdopt(e *env, args []string) int {
 		// waiting to hear, and the new one has no other way to know.
 		for _, w := range st.Unmet(it, now) {
 			if w.Ask != "" {
-				fmt.Fprintf(e.stdout, "    %s  ask: %s\n", w.Fact, w.Ask)
+				fmt.Fprintf(e.stdout, "    %s  %s\n", cFact(w.Fact), cAsk("ask: "+w.Ask))
 			}
 		}
 	}

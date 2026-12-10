@@ -54,9 +54,9 @@ func observedNote(o *weave.Observation) string {
 	}
 	note := fmt.Sprintf("%s adapter last saw: %s, at %s", o.Adapter, o.Detail, stamp(o.At))
 	if o.Dead {
-		note += " — this can no longer come true as named"
+		return cBad(note + " — this can no longer come true as named")
 	}
-	return note
+	return cDim(note)
 }
 
 func producersJSON(st *weave.State, fact string, now time.Time) []producerJSON {
@@ -99,15 +99,21 @@ func printWaiters(e *env, st *weave.State, p *weave.Pending, width int, now time
 		if n := len(st.Unmet(it, now)); n > 1 {
 			also = fmt.Sprintf("  (+%d other waits)", n-1)
 		}
-		fmt.Fprintf(e.stdout, "    %s  %s  [%s]  held by %s%s\n", short(it.ID, width), it.Title, it.NS, st.Holder(it, now), also)
+		fmt.Fprintf(e.stdout, "    %s  %s  %s  held by %s%s\n", cID(short(it.ID, width)), it.Title, cDim("["+it.NS+"]"), cWho(st.Holder(it, now)), cDim(also))
 		if ask := it.Ask(p.Fact); ask != "" {
-			fmt.Fprintf(e.stdout, "        ask: %s\n", ask)
+			fmt.Fprintf(e.stdout, "        %s\n", cAsk("ask: "+ask))
 		}
 	}
 }
 
 func pendingHeader(p *weave.Pending) string {
-	return fmt.Sprintf("%s  releases %d of %d waiting, since %s", p.Fact, p.Releases, len(p.Waiters), stamp(p.Since))
+	// What answering it frees is the reason the list is in this order, so a
+	// fact that frees something stands out from one that frees nothing yet.
+	releases := fmt.Sprintf("releases %d of %d waiting", p.Releases, len(p.Waiters))
+	if p.Releases > 0 {
+		releases = cGood(releases)
+	}
+	return fmt.Sprintf("%s  %s%s", cFact(p.Fact), releases, cDim(", since "+stamp(p.Since)))
 }
 
 // readState is the preamble every view shares.
@@ -169,15 +175,15 @@ func cmdMine(e *env, args []string) int {
 				continue
 			}
 			for _, w := range st.Unmet(it, now) {
-				who := "nobody (orphan: see wv orphans)"
+				who := cBad("nobody (orphan: see wv orphans)")
 				if ps := st.Producers(w.Fact, now); len(ps) > 0 {
 					names := make([]string, 0, len(ps))
 					for _, p := range ps {
-						names = append(names, p.Who)
+						names = append(names, cWho(p.Who))
 					}
 					who = strings.Join(names, ", ")
 				}
-				fmt.Fprintf(e.stdout, "    %s  can be made true by %s\n", w.Fact, who)
+				fmt.Fprintf(e.stdout, "    %s  can be made true by %s\n", cFact(w.Fact), who)
 			}
 		}
 	}
@@ -260,18 +266,18 @@ func cmdWho(e *env, args []string) int {
 		if f := st.Facts[fact]; f != nil {
 			how = factProvenance(st, f, width)
 		}
-		fmt.Fprintf(e.stdout, "%s  %s\n", fact, how)
+		fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), how)
 		return exitOK
 	}
-	fmt.Fprintf(e.stdout, "%s  not yet\n", fact)
+	fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), cState("not yet", 0))
 	fmt.Fprintln(e.stdout, "  can be made true by")
 	producers := st.Producers(fact, now)
 	for _, pr := range producers {
 		switch pr.Kind {
 		case weave.ProducerItem:
-			fmt.Fprintf(e.stdout, "    %s, by finishing %s\n", pr.Who, itemLine(st, pr.Item, width, now))
+			fmt.Fprintf(e.stdout, "    %s, by finishing %s\n", cWho(pr.Who), itemLine(st, pr.Item, width, now))
 		case weave.ProducerUser:
-			fmt.Fprintf(e.stdout, "    %s, by asserting it\n", pr.Who)
+			fmt.Fprintf(e.stdout, "    %s, by asserting it\n", cWho(pr.Who))
 		case weave.ProducerAdapter:
 			fmt.Fprintf(e.stdout, "    the %s adapter, by observing it\n", pr.Who)
 		default:
@@ -279,7 +285,7 @@ func cmdWho(e *env, args []string) int {
 		}
 	}
 	if len(producers) == 0 {
-		fmt.Fprintln(e.stdout, "    nobody: no open item makes it, it is no user's, and no adapter watches it")
+		fmt.Fprintln(e.stdout, "    "+cBad("nobody: no open item makes it, it is no user's, and no adapter watches it"))
 	}
 	if len(p.Waiters) == 0 {
 		if note := observedNote(p.Observed); note != "" {

@@ -97,6 +97,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 func runAt(now func() time.Time, args []string, stdout, stderr io.Writer) int {
 	e := &env{stdout: stdout, stderr: stderr, now: now}
+	painting = wantColour(stdout)
 	if len(args) == 0 {
 		usage(stderr)
 		return exitUsage

@@ -242,7 +242,11 @@ what the adapter saw.
 
 ## 4. CLI
 
-Flags may follow positionals. Reads take `--json`. Exit codes are weft's
+Flags may follow positionals. Reads take `--json`. Text output is coloured
+only when stdout is a terminal: states, fact names, asks and ids. Piped or
+captured output is the same bytes as before, and `--json` is never coloured.
+`NO_COLOR` or `TERM=dumb` turns colour off; `WEAVE_COLOR=always` or `never`
+overrides everything, which is how to keep colour through `| less -R`. Exit codes are weft's
 (`docs/BUILD.md` §5): `1` usage, `2` not found, `4` ambiguous id prefix, `5`
 rejected, `6` store error, `7` `gh` could not be asked (`wv observe` only;
 §3.2). A nonzero exit wrote nothing.

@@ -223,6 +223,12 @@ only on the user's say-so; subagents never take leases).
   links `live.js` into the served page at `</body>`. Keep requests out of
   the templates, and keep requests read-only (the adapter's tick may
   record observations, as it does ahead of any command).
+- **Colour only ever adds escape sequences** (`cmd/wv/color.go`). It is on
+  only when stdout is a terminal, so agents, pipes and goldens see the same
+  bytes as before; `TestColourOnlyAddsEscapes` strips the escapes from every
+  text view and compares it with the plain one. Pad *before* painting
+  (`cState`): escape bytes inside a `%-9s` count as columns. Nothing on a
+  `--json` path may call a painter.
 - **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
   Splicing a title or an ask into the command line is shell injection by
   whoever registers an item.
