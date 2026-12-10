@@ -220,10 +220,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // shades of one hue. The first six are the original palette, in its order, so
 // an agent keeps its colour. A light page washes cards out, which would make a
 // pale partner read as its base; there the partners are deep instead.
-const HUES = ["#e0736a", "#5b9be0", "#55b585", "#e0b84a", "#b088e0", "#4fb5b5", "#e38fc6", "#a98763", "#aeb24a", "#838ae6",
-  ...(matchMedia("(prefers-color-scheme: dark)").matches
-    ? ["#f0a39c", "#9bc3ef", "#93d3ad", "#efd38a", "#d2b8f1", "#8ed3d3", "#f1bddd", "#cdb193", "#d1d48b", "#b7bbf3"]
-    : ["#a8443c", "#2f6aa8", "#2c8058", "#a88116", "#7a52ad", "#24807f", "#ad5590", "#73563a", "#767a22", "#4c52ad"])];
+// The scheme is read at draw time, and a change redraws (see the listener by
+// the hashchange one), so a board left open across sunset follows the page.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+const HUE_BASE = ["#e0736a", "#5b9be0", "#55b585", "#e0b84a", "#b088e0", "#4fb5b5", "#e38fc6", "#a98763", "#aeb24a", "#838ae6"];
+const HUE_PALE = ["#f0a39c", "#9bc3ef", "#93d3ad", "#efd38a", "#d2b8f1", "#8ed3d3", "#f1bddd", "#cdb193", "#d1d48b", "#b7bbf3"];
+const HUE_DEEP = ["#a8443c", "#2f6aa8", "#2c8058", "#a88116", "#7a52ad", "#24807f", "#ad5590", "#73563a", "#767a22", "#4c52ad"];
+const hueAt = i => { const n = i % 20; return n < 10 ? HUE_BASE[n] : (darkScheme.matches ? HUE_PALE : HUE_DEEP)[n - 10]; };
 const factColor = c => c.dead || c.orphan ? "var(--bad)" : c.fact.startsWith("user:") ? "var(--user)"
   : (c.producers || []).some(p => p.kind === "adapter") ? "var(--adapter)" : "var(--muted)";
 
@@ -383,7 +386,7 @@ function placeDepots(snaps, keep) {
   people.forEach((id, i) => depotRow[id] = agents.length + (agents.length ? 1 : 0) + i);
   return agents.length + (people.length ? people.length + 1 : 0);
 }
-const hueOf = id => id && id.startsWith("user:") ? "var(--user)" : depotRow[id] != null ? HUES[depotRow[id] % HUES.length] : "var(--faint)";
+const hueOf = id => id && id.startsWith("user:") ? "var(--user)" : depotRow[id] != null ? hueAt(depotRow[id]) : "var(--faint)";
 
 function layout(snap, G) {
   const L = { cars: {}, heads: {}, bars: {}, items: {}, more: [] };
@@ -761,6 +764,13 @@ function renderControls(raw) {
     const b = btn(dim.label + " ▾", sel[d].size ? "menu on" : "menu", () => finder.open(d), `pick a ${dim.label} (/ searches them all)`);
     b.appendChild(make("span", "n", String(vals.length)));
   }
+  // Filters that are on come right after the menus, before sort and find, so a
+  // narrow window cuts off the controls that are always there, not these.
+  const on = chips.filter(c => c.on);
+  if (on.length) {
+    for (const c of on) btn(`${c.kind}: ${c.text} ×`, "pill", () => toggleFilter(c.d, c.v), "remove this filter");
+    if (on.length > 1) btn("clear", "", clearFilters, "c");
+  }
   box.appendChild(make("span", "sep"));
   const pick = make("select"); pick.title = "lane order (s cycles, S reverses)";
   for (const [name, o] of Object.entries(SORTS)) { const op = make("option", "", "sort: " + o.label); op.value = name; op.title = o.title; pick.appendChild(op); }
@@ -768,12 +778,6 @@ function renderControls(raw) {
   box.appendChild(pick);
   btn(reversed() ? "↑" : "↓", reversed() ? "on" : "", () => setHash("rev", reversed() ? [] : ["1"]), "reverse the lane order (S)");
   btn("/ find", "", () => finder.open(), "search the filters (/)");
-  const on = chips.filter(c => c.on);
-  if (on.length) {
-    box.appendChild(make("span", "sep"));
-    for (const c of on) btn(`${c.kind}: ${c.text} ×`, "pill", () => toggleFilter(c.d, c.v), "remove this filter");
-    if (on.length > 1) btn("clear", "", clearFilters, "c");
-  }
 }
 
 // ---------- keyboard ----------
@@ -904,8 +908,9 @@ let panelHook = null;
 function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); } }
 
 function show(snap) {
-  const raw = snap; snap = view(snap);
-  const dims = { cols: snap.columns.length, rows: rowsOf(snap), nd: placeDepots([snap]) };
+  // Depots first: the "by agent" lane order, inside view(), ranks by them.
+  const raw = snap, nd = placeDepots([snap]); snap = view(snap);
+  const dims = { cols: snap.columns.length, rows: rowsOf(snap), nd };
   const G = geom(dims.cols, dims.rows, dims.nd);
   drawGround(G);
   paint(snap, G);
@@ -955,6 +960,7 @@ if (!DATA) {
   });
   // A click on the board itself, not on a card or a column label, closes the panel too.
   wrap.addEventListener("click", ev => { if (!ev.target.closest(".car, .head .lbl") && hashList("sel").length) setHash("sel", []); });
+  darkScheme.addEventListener("change", () => enqueue(async () => { show(shown); refreshUi(); }));
   window.weaveLanes = { advance, status: t => { document.getElementById("live").textContent = t; }, onPanel: f => { panelHook = f; refreshUi(); } };
 
   let prev = null;
