@@ -304,7 +304,14 @@ func (s *boardServer) answer(w http.ResponseWriter, r *http.Request) {
 	now := s.e.now()
 	st, before, already, err := recordAnswer(s.e, sto, fact, text, req.No, "", s.answerAs, now)
 	if err != nil {
-		refuse(http.StatusConflict, err.Error())
+		// Only what the log's rules refuse is the caller's conflict; a store
+		// that cannot be written is the server's failure.
+		code := http.StatusInternalServerError
+		var rej *rejected
+		if errors.As(err, &rej) {
+			code = http.StatusConflict
+		}
+		refuse(code, err.Error())
 		return
 	}
 	reply(http.StatusOK, map[string]any{"fact": fact, "written": !already, "woken": wokenJSON(st, before, now)})

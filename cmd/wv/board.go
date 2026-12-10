@@ -369,7 +369,7 @@ func cmdBoard(e *env, args []string) int {
 		return code
 	}
 	if fs.NArg() > 0 || *since <= 0 || (*asJSON && *lanes) || (*serve && (*asJSON || *lanes || *out != "")) || (*answer && !*serve) {
-		fmt.Fprintln(e.stderr, "usage: wv board [--json | --lanes] [-o file] [--since duration]\n       wv board --serve [--addr host:port] [--since duration]")
+		fmt.Fprintln(e.stderr, "usage: wv board [--json | --lanes] [-o file] [--since duration]\n       wv board --serve [--addr host:port] [--since duration] [--answer]")
 		return exitUsage
 	}
 	addrSet := false

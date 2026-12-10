@@ -9,7 +9,7 @@
   if (!api) return;
   const EVERY = 2000;
   let etag = document.currentScript && document.currentScript.dataset.etag || null;
-  let latest = null, drawing = false, wasDown = false, timer = 0;
+  let latest = null, drawing = false, wasDown = false, timer = 0, inFlight = false, again = false;
 
   async function drain() {
     if (drawing) return;
@@ -22,6 +22,7 @@
   }
 
   async function poll() {
+    inFlight = true;
     try {
       const r = await fetch("board.json", { cache: "no-store", headers: etag ? { "If-None-Match": etag } : {} });
       if (r.status === 200) {
@@ -37,10 +38,14 @@
       wasDown = true;
       api.status("live · the server is not answering; retrying");
     }
-    timer = setTimeout(poll, EVERY);
+    inFlight = false;
+    // An answer asked for a look while this one was out: take it now.
+    timer = setTimeout(poll, again ? 0 : EVERY);
+    again = false;
   }
-  // Look now rather than at the next tick, without starting a second loop.
-  const pollNow = () => { clearTimeout(timer); poll(); };
+  // Look now rather than at the next tick, without ever running two loops:
+  // a look already out is asked to go again as soon as it lands.
+  const pollNow = () => { if (inFlight) { again = true; return; } clearTimeout(timer); poll(); };
 
   api.status("live");
   timer = setTimeout(poll, EVERY);
@@ -76,8 +81,13 @@
       const ta = el("textarea"); ta.rows = 2; ta.placeholder = "your answer (a no needs one)";
       const was = drafts.get(fact);
       ta.value = was ? was.text : "";
-      ta.oninput = () => drafts.set(fact, { text: ta.value, focus: true });
-      ta.onblur = () => { const d = drafts.get(fact); if (d) d.focus = false; };
+      // Focus is remembered from the box itself, not from typing: a box clicked
+      // but empty must come back focused too. A redraw removes the box, which
+      // fires blur; only a blur that leaves the box on the page means the
+      // person moved on, so it is judged once the redraw is done.
+      const keep = () => drafts.set(fact, { text: ta.value, focus: document.activeElement === ta, at: ta.selectionStart });
+      ta.oninput = keep; ta.onfocus = keep; ta.onselect = keep; ta.onkeyup = keep;
+      ta.onblur = () => setTimeout(() => { if (ta.isConnected) { const d = drafts.get(fact); if (d) d.focus = false; } }, 0);
       const yes = el("button", "yes", "yes"), no = el("button", "no", "no"), msg = el("span", "msg");
       yes.title = "the fact becomes true; what you typed goes to whoever asked (⌘↩)";
       no.title = "decline: the fact stays not true, and the item goes back to its owner with your reason";
@@ -102,7 +112,7 @@
       ta.onkeydown = ev => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); send(false); } };
       const row = el("div", "row"); row.append(yes, no, msg);
       box.append(ta, row); w.appendChild(box);
-      if (was && was.focus) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+      if (was && was.focus) { const at = was.at ?? ta.value.length; ta.focus(); ta.setSelectionRange(at, at); }
     }
   });
 })();
