@@ -836,11 +836,18 @@ const finder = (() => {
 const keyCard = on => { const k = document.getElementById("keys"); k.hidden = on === undefined ? !k.hidden : !on; };
 // Stepping through cards for review: the order is the board's own, as filtered,
 // folded and sorted (waiting lanes top to bottom, along each lane, then ready,
-// then doing), so `on=user:matt` and n, n, n walks just your questions.
+// then doing), so `on=user:<you>` and n, n, n walks just your questions.
+// It steps through the snapshot the panel shows, which during a live
+// animation is already the new one, not the one still on screen.
+let panelSnap = () => drawn && drawn.snap;
 function step(by) {
-  const raw = drawn && drawn.snap;
+  const raw = panelSnap();
   if (!raw) return;
-  const v = view(raw), ids = [...v.lanes.flatMap(l => l.items), ...v.ready, ...v.doing.flatMap(d => d.items)].map(i => i.id);
+  const v = view(raw);
+  // Doing in the depots' drawn order, which is not the snapshot's: people sit
+  // below agents, and a live board keeps an agent's row.
+  const doing = [...v.doing].sort((a, b) => (depotRow[a.agent] ?? 1e9) - (depotRow[b.agent] ?? 1e9));
+  const ids = [...v.lanes.flatMap(l => l.items), ...v.ready, ...doing.flatMap(d => d.items)].map(i => i.id);
   if (!ids.length) return;
   const at = ids.indexOf(hashList("sel")[0]);
   const next = at < 0 ? (by > 0 ? 0 : ids.length - 1) : Math.min(Math.max(at + by, 0), ids.length - 1);
@@ -943,6 +950,7 @@ if (!DATA) {
 } else {
   // Every drawing goes through one queue, so a replay and a live update never overlap.
   let shown = DATA, last = null, queue = Promise.resolve();
+  panelSnap = () => shown;
   const btn = document.getElementById("replay");
   // A job that throws must not stop the queue: every later update would be
   // dropped while the header still said "live".
