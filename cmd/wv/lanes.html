@@ -107,6 +107,26 @@
   #panel .w.met code { color:var(--ok); }
   #panel .w.no code, #panel .w .said.no { color:var(--bad); }
   #panel .w .said { margin-top:2px; }
+  /* The filter search and the key card float over the top of the board. */
+  #finder, #keys { position:fixed; top:64px; left:50%; transform:translateX(-50%); z-index:30; background:var(--panel);
+                   border:1px solid var(--mark); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.35); }
+  #finder { width:min(560px, 92vw); padding:10px; }
+  #finder input { width:100%; box-sizing:border-box; padding:8px 10px; font:14px system-ui, sans-serif; color:var(--ink);
+                  background:transparent; border:1px solid var(--mark); border-radius:9px; outline:none; }
+  #finder .hits { max-height:50vh; overflow:auto; margin-top:6px; }
+  #finder .hit { display:grid; grid-template-columns:100px 1fr auto; gap:10px; padding:4px 10px; border-radius:7px; font-size:13px; cursor:pointer; }
+  #finder .hit .k { color:var(--faint); font-size:11px; letter-spacing:.08em; text-transform:uppercase; align-self:center; }
+  #finder .hit .v { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #finder .hit .c { color:var(--muted); }
+  #finder .hit.on .v { font-weight:650; }
+  #finder .hit.on .v::before { content:"✓ "; }
+  #finder .hit.cur { background:color-mix(in srgb, var(--ink) 12%, var(--panel)); }
+  #finder .none, #finder .tip { padding:6px 10px; font-size:12px; color:var(--faint); }
+  #keys { padding:14px 20px; }
+  #keys h2 { font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--faint); margin:0 0 8px; font-weight:600; }
+  #keys dl { display:grid; grid-template-columns:48px 1fr; gap:5px 12px; margin:0; font-size:13px; }
+  #keys dd { margin:0; }
+  kbd { font:12px ui-monospace, Menlo, monospace; padding:0 5px; border:1px solid var(--mark); border-radius:4px; }
 </style>
 </head>
 <body>
@@ -125,9 +145,26 @@
   <span><i class="bad"></i>nobody can make it true</span>
   <span><i class="ok"></i>just settled</span>
   <span><b></b>card colour: the agent that owns it</span>
-  <span>click a bold column to open its group, a card for its details</span>
+  <span>click a bold column to open its group, a card for its details · <kbd>?</kbd> for keys</span>
 </div>
 <aside id="panel" hidden></aside>
+<div id="finder" hidden>
+  <input type="text" placeholder="filter by repo, workstream, agent or what it waits on" aria-label="find a filter" autocomplete="off" spellcheck="false">
+  <div class="hits"></div>
+  <div class="tip">↑↓ move · Enter toggles · Esc closes</div>
+</div>
+<div id="keys" hidden>
+  <h2>keys</h2>
+  <dl>
+    <dt><kbd>/</kbd></dt><dd>find a filter</dd>
+    <dt><kbd>f</kbd></dt><dd>fold all groups</dd>
+    <dt><kbd>o</kbd></dt><dd>open all groups</dd>
+    <dt><kbd>c</kbd></dt><dd>clear filters</dd>
+    <dt><kbd>r</kbd></dt><dd>replay the last change</dd>
+    <dt><kbd>Esc</kbd></dt><dd>close the search, this card, then the panel</dd>
+    <dt><kbd>?</kbd></dt><dd>show or hide this card</dd>
+  </dl>
+</div>
 <div id="wrap"><div id="stage"></div></div>
 <noscript>This page needs JavaScript to draw the snapshot embedded in it.</noscript>
 <script>
@@ -608,15 +645,11 @@ function summary(s) {
   add(s.columns.reduce((k, c) => k + (c.group ? c.bad : c.orphan || c.dead ? 1 : 0), 0), "nobody can make true", "bad");
 }
 
-function renderControls(raw) {
-  const box = document.getElementById("controls"); box.replaceChildren();
-  const btn = (text, on, click, title) => { const b = make("button", on ? "on" : "", text); b.onclick = click; if (title) b.title = title; box.appendChild(b); return b; };
-  const open = openGroups();
-  if (allGroups.length) {
-    btn("fold all", !open.size, () => setHash("open", []));
-    btn("open all", open.has("*"), () => setHash("open", ["*"]));
-  }
-  const sel = filters(), items = itemsOf(raw);
+// Every filter value the snapshot offers, per dimension, busiest first: the
+// chips and the search box draw from this one list, so they never disagree.
+// A dimension with a single value offers nothing to choose and is left out.
+function chipValues(raw) {
+  const sel = filters(), items = itemsOf(raw), out = [];
   for (const [d, dim] of Object.entries(DIMS)) {
     const n = {};
     for (const it of items) for (const v of new Set(dim.of(it))) n[v] = (n[v] || 0) + 1;
@@ -624,14 +657,109 @@ function renderControls(raw) {
     for (const v of sel[d]) n[v] ??= 0;
     const vals = Object.keys(n).sort((a, b) => n[b] - n[a] || (a < b ? -1 : 1));
     if (vals.length < 2 && !sel[d].size) continue;
-    box.appendChild(make("span", "dim", dim.label));
-    for (const v of vals) {
-      const b = btn(dim.show ? dim.show(v) : v, sel[d].has(v), () => { const s = new Set(sel[d]); if (s.has(v)) s.delete(v); else s.add(v); setHash(d, [...s]); }, v);
-      b.appendChild(make("span", "n", n[v]));
-    }
+    for (const v of vals) out.push({ d, kind: dim.label, v, text: dim.show ? dim.show(v) : v, n: n[v], on: sel[d].has(v) });
   }
-  if (Object.values(sel).some(v => v.size)) btn("clear filters", false, () => { for (const d of Object.keys(DIMS)) setHash(d, []); });
+  return out;
 }
+function toggleFilter(d, v) {
+  const s = new Set(filters()[d]);
+  if (s.has(v)) s.delete(v); else s.add(v);
+  setHash(d, [...s]);
+}
+// One write, so clearing four dimensions redraws once and not four times.
+function clearFilters() {
+  const h = hashParts();
+  for (const d of Object.keys(DIMS)) delete h[d];
+  location.hash = Object.entries(h).map(([a, b]) => a + "=" + b).join("&");
+}
+const anyFilter = () => Object.values(filters()).some(v => v.size);
+
+function renderControls(raw) {
+  const box = document.getElementById("controls"); box.replaceChildren();
+  const btn = (text, on, click, title) => { const b = make("button", on ? "on" : "", text); b.onclick = click; if (title) b.title = title; box.appendChild(b); return b; };
+  const open = openGroups();
+  if (allGroups.length) {
+    btn("fold all", !open.size, () => setHash("open", []), "f");
+    btn("open all", open.has("*"), () => setHash("open", ["*"]), "o");
+  }
+  let dim = null;
+  for (const c of chipValues(raw)) {
+    if (c.d !== dim) { dim = c.d; box.appendChild(make("span", "dim", c.kind)); }
+    btn(c.text, c.on, () => toggleFilter(c.d, c.v), c.v).appendChild(make("span", "n", c.n));
+  }
+  if (anyFilter()) btn("clear filters", false, clearFilters, "c");
+  btn("/ find", false, () => finder.open(), "search the filters (/)");
+}
+
+// ---------- keyboard ----------
+// `/` searches the filter values (not items): every word typed must appear in
+// the value or its kind, so "und" finds a repo and "repo und" or "ws" narrows
+// by kind, with no modes to switch. Enter toggles the highlighted value and
+// leaves the box open for the next pick.
+const finder = (() => {
+  const box = document.getElementById("finder"), input = box.querySelector("input"), list = box.querySelector(".hits");
+  let hits = [], cur = 0;
+  const haystack = c => `${c.kind} ${c.d} ${c.text} ${c.v}`.toLowerCase();
+  function render() {
+    const raw = drawn && drawn.snap;
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    hits = raw ? chipValues(raw).filter(c => words.every(w => haystack(c).includes(w))) : [];
+    cur = Math.min(cur, Math.max(hits.length - 1, 0));
+    list.replaceChildren();
+    if (!hits.length) list.appendChild(make("div", "none", raw ? "no filter matches" : "nothing to filter"));
+    hits.forEach((c, i) => {
+      const row = make("div", "hit" + (i === cur ? " cur" : "") + (c.on ? " on" : ""));
+      row.append(make("span", "k", c.kind), make("span", "v", c.text), make("span", "c", c.n));
+      row.title = c.v;
+      row.onmousedown = ev => { ev.preventDefault(); cur = i; pick(); };
+      list.appendChild(row);
+    });
+    list.querySelector(".cur")?.scrollIntoView({ block: "nearest" });
+  }
+  function pick() { const c = hits[cur]; if (c) toggleFilter(c.d, c.v); }
+  input.addEventListener("input", () => { cur = 0; render(); });
+  input.addEventListener("keydown", ev => {
+    if (ev.key === "ArrowDown") { cur = Math.min(cur + 1, hits.length - 1); render(); }
+    else if (ev.key === "ArrowUp") { cur = Math.max(cur - 1, 0); render(); }
+    else if (ev.key === "Enter") pick();
+    else if (ev.key === "Escape") close();
+    else return;
+    ev.preventDefault(); ev.stopPropagation();
+  });
+  // A click outside the box closes it, as Esc does. Not on blur: dragging the
+  // list's scrollbar or clicking the box's padding takes focus off the input
+  // without meaning to leave, and would throw the query away.
+  document.addEventListener("mousedown", ev => { if (!box.hidden && !box.contains(ev.target)) close(); });
+  box.addEventListener("mousedown", ev => { if (ev.target !== input && !ev.target.closest(".hits")) ev.preventDefault(); });
+  box.addEventListener("mouseup", () => { if (!box.hidden) input.focus(); });
+  function open() { keyCard(false); box.hidden = false; input.value = ""; cur = 0; render(); input.focus(); }
+  function close() { box.hidden = true; input.blur(); }
+  return { open, close, isOpen: () => !box.hidden, refresh: () => { if (!box.hidden) render(); } };
+})();
+const keyCard = on => { const k = document.getElementById("keys"); k.hidden = on === undefined ? !k.hidden : !on; };
+const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+document.addEventListener("keydown", ev => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || typing(ev.target)) return;
+  const replay = document.getElementById("replay");
+  const keys = {
+    "/": () => finder.open(),
+    f: () => setHash("open", []),
+    o: () => setHash("open", ["*"]),
+    c: () => { if (anyFilter()) clearFilters(); },
+    r: () => { if (!replay.hidden && !replay.disabled) replay.click(); },
+    "?": () => keyCard(),
+    // Innermost first: the search box, then the key card, then the panel.
+    Escape: () => {
+      if (finder.isOpen()) finder.close();
+      else if (!document.getElementById("keys").hidden) keyCard(false);
+      else if (hashList("sel").length) setHash("sel", []);
+    },
+  };
+  const act = keys[ev.key];
+  if (!act) return;
+  ev.preventDefault();
+  act();
+});
 
 const fmtTime = t => String(t || "").replace("T", " ").replace(/\.\d+Z$/, "Z").replace(/Z$/, " UTC");
 function renderPanel(raw) {
@@ -675,7 +803,7 @@ function renderPanel(raw) {
     for (const f of it.makes) { const d = make("div", "w"); d.append(make("code", "", f)); panel.appendChild(d); }
   }
 }
-function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); } }
+function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); } }
 
 function show(snap) {
   const raw = snap; snap = view(snap);
@@ -727,7 +855,6 @@ if (!DATA) {
     lastView = k;
     enqueue(async () => { show(shown); refreshUi(); });
   });
-  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && hashList("sel").length) setHash("sel", []); });
   // A click on the board itself, not on a card or a column label, closes the panel too.
   wrap.addEventListener("click", ev => { if (!ev.target.closest(".car, .head .lbl") && hashList("sel").length) setHash("sel", []); });
   window.weaveLanes = { advance, status: t => { document.getElementById("live").textContent = t; } };
