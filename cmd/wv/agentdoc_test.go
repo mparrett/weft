@@ -74,7 +74,7 @@ func TestSnippetFlagsAllExist(t *testing.T) {
 	flagRE := regexp.MustCompile("[ `](--[a-z][a-z0-9-]*)")
 	known := map[string]string{
 		"--wait": "register", "--make": "register", "--triage": "register", "--take": "register", "--for": "register",
-		"--ask": "wait", "--ttl": "take", "--peek": "next", "--for-user": "assert", "--on": "waiting",
+		"--ask": "wait", "--ttl": "take", "--peek": "next", "--for-user": "assert,answer", "--on": "waiting", "--no": "answer",
 		"--all": "ls", "--state": "ls", "--ns": "ls,register,next", "--workstream": "register,next",
 		"--json": "ls,show,mine,waiting,who,orphans,observe,board,env,next",
 	}
@@ -190,6 +190,11 @@ func TestSnippetCarriesTheTwoRules(t *testing.T) {
 		"Use `--for-user` only when the user, in this conversation, told you to assert that fact.",
 		"Never use it to unblock your own work.",
 		"Subagents never take leases.",
+		// A decline wakes the item like an approval does. This sentence is
+		// the only thing standing between an agent and doing what it was
+		// told not to.
+		"A woken item with a declined wait was not approved. Do not do the thing you asked about.",
+		"A `time:` wait runs nothing.",
 		"When you defer something, or discover something that needs doing, register it.",
 	} {
 		if !strings.Contains(flat, want) {

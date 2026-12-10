@@ -83,6 +83,7 @@ type boardSettled struct {
 	ForUser string `json:"for_user,omitempty"`
 	Item    string `json:"item,omitempty"`
 	SeenBy  string `json:"seen_by,omitempty"`
+	Answer  string `json:"answer,omitempty"`
 }
 
 type boardAgent struct {
@@ -268,7 +269,7 @@ func buildBoard(st *weave.State, now time.Time, since time.Duration) boardJSON {
 		if f.At.Before(from) {
 			continue
 		}
-		s := boardSettled{Fact: name, At: precise(f.At), By: f.By, Source: f.Source, ForUser: f.ForUser, Item: f.Item}
+		s := boardSettled{Fact: name, At: precise(f.At), By: f.By, Source: f.Source, ForUser: f.ForUser, Item: f.Item, Answer: f.Answer}
 		if f.Adapter != "" {
 			s.By, s.SeenBy = adapterPrefix+f.Adapter, f.By
 		}

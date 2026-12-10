@@ -45,7 +45,7 @@ func TestStateIsDerivedInPrecedenceOrder(t *testing.T) {
 	met := add("one met", "ci:done")
 	doneWhileWaiting := add("done with an unmet wait", "ci:green")
 	cancelled := add("cancelled", "ci:green")
-	apply(t, s, FactAssert("ci:done", "", "agent:a", t0))
+	apply(t, s, FactAssert("ci:done", "", "", "agent:a", t0))
 	apply(t, s, ItemMark(KindItemDone, doneWhileWaiting.ID, "agent:a", t0))
 	apply(t, s, ItemMark(KindItemCancel, cancelled.ID, "agent:a", t0))
 
@@ -109,7 +109,7 @@ func TestTimeFactIsMetByTheClockAlone(t *testing.T) {
 		t.Errorf("after the date: %s", got)
 	}
 	// Asserting it changes nothing: the clock decides.
-	apply(t, s, FactAssert("time:2026-03-02T00:00:00Z", "", "x", t0))
+	apply(t, s, FactAssert("time:2026-03-02T00:00:00Z", "", "", "x", t0))
 	if got := s.StateOf(it, t0); got != StateWaiting {
 		t.Errorf("an assertion made a time: fact true early: %s", got)
 	}
@@ -117,8 +117,8 @@ func TestTimeFactIsMetByTheClockAlone(t *testing.T) {
 
 func TestFirstAssertionKeepsItsProvenance(t *testing.T) {
 	s := New()
-	apply(t, s, FactAssert("user:alex:ok", "alex", "claude:s1", t0))
-	apply(t, s, FactAssert("user:alex:ok", "", "user:alex", t0.Add(time.Hour)))
+	apply(t, s, FactAssert("user:alex:ok", "alex", "", "claude:s1", t0))
+	apply(t, s, FactAssert("user:alex:ok", "", "", "user:alex", t0.Add(time.Hour)))
 	f := s.Facts["user:alex:ok"]
 	if f.ForUser != "alex" || f.By != "claude:s1" || f.Source != event.SourceInferred {
 		t.Errorf("first assertion's provenance was replaced: %+v", f)
@@ -166,5 +166,52 @@ func TestResolveByPrefix(t *testing.T) {
 	}
 	if _, err := s.Resolve("zzzz"); err == nil {
 		t.Error("unknown prefix resolved")
+	}
+}
+
+// A decline is not an assertion. The fact stays not true, the waits that
+// existed stop holding their items, and a later yes stands on its own.
+func TestDecline(t *testing.T) {
+	s := New()
+	add := ItemAdd("n", "gated", "claude:a", "", []Wait{{Fact: "user:alex:ok"}, {Fact: "f:other"}}, nil, "claude:a", t0, time.Time{})
+	apply(t, s, add)
+	it := s.Items[add.ID()]
+
+	apply(t, s, FactDecline("user:alex:ok", "", "not like this", "user:alex", t0.Add(time.Minute)))
+	now := t0.Add(2 * time.Minute)
+	if s.Met("user:alex:ok", now) || s.Facts["user:alex:ok"] != nil {
+		t.Fatal("a decline made the fact true")
+	}
+	if d := s.Declined["user:alex:ok"]; d == nil || d.Text != "not like this" {
+		t.Fatalf("decline not recorded: %+v", d)
+	}
+	if u := s.Unmet(it, now); len(u) != 1 || u[0].Fact != "f:other" {
+		t.Fatalf("a declined wait still holds the item: %+v", u)
+	}
+	if d := s.Declines(it, now); len(d) != 1 || d[0].Declined.By != "user:alex" {
+		t.Fatalf("declines: %+v", d)
+	}
+	if got := s.StateOf(it, now); got != StateWaiting {
+		t.Fatalf("state %s with another wait unmet", got)
+	}
+	// The other wait lands: the item is no longer waiting, though one of its
+	// facts is still not true.
+	apply(t, s, FactAssert("f:other", "", "", "claude:b", t0.Add(3*time.Minute)))
+	if got := s.StateOf(it, t0.Add(4*time.Minute)); got == StateWaiting {
+		t.Fatal("still waiting after the decline and the other fact")
+	}
+	// A decline of a true fact changes nothing.
+	apply(t, s, FactDecline("f:other", "", "too late", "claude:b", t0.Add(5*time.Minute)))
+	if !s.Met("f:other", t0.Add(6*time.Minute)) || s.Declined["f:other"] != nil {
+		t.Fatal("a decline took a true fact back")
+	}
+	// A yes after the no.
+	apply(t, s, FactAssert("user:alex:ok", "", "fine", "user:alex", t0.Add(7*time.Minute)))
+	now = t0.Add(8 * time.Minute)
+	if !s.Met("user:alex:ok", now) || s.Declined["user:alex:ok"] != nil || len(s.Declines(it, now)) != 0 {
+		t.Fatal("a yes after a no did not stand")
+	}
+	if s.Facts["user:alex:ok"].Answer != "fine" {
+		t.Fatalf("answer text lost: %+v", s.Facts["user:alex:ok"])
 	}
 }

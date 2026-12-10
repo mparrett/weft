@@ -39,6 +39,8 @@
   .car .pips { position:absolute; right:20px; top:4px; display:flex; gap:2px; }
   .car .pips i { width:5px; height:5px; border-radius:50%; background:var(--faint); }
   .car .pips i.on { background:var(--ok); }
+  .car .pips i.no { background:var(--bad); }
+  .car.declined { outline:1.5px solid var(--bad); outline-offset:2px; }
   /* A doing item's lease: a thin bar that drains toward expiry, amber in its last fifth; a lapsed one is outlined. */
   .car .lease { position:absolute; left:12px; right:24px; bottom:1px; height:2px; border-radius:1px; background:color-mix(in srgb, var(--ink) 12%, transparent); }
   .car .lease i { display:block; height:100%; border-radius:1px; background:color-mix(in srgb, var(--c, #888) 80%, var(--ink)); transform-origin:0 50%; transition: transform 1s linear, background .4s; }
@@ -103,6 +105,8 @@
   #panel .w code { font:12px ui-monospace, Menlo, monospace; }
   #panel .w .ask { color:var(--muted); margin-top:2px; }
   #panel .w.met code { color:var(--ok); }
+  #panel .w.no code, #panel .w .said.no { color:var(--bad); }
+  #panel .w .said { margin-top:2px; }
 </style>
 </head>
 <body>
@@ -188,7 +192,7 @@ const DIMS = {
   repo: { label: "repo", of: it => [it.ns] },
   agent: { label: "agent", of: it => [(it.lease && it.lease.holder) || it.owner], show: v => short(v).slice(0, 8) },
   ws: { label: "workstream", of: it => it.workstream ? [it.workstream] : [] },
-  on: { label: "waiting on", of: it => (it.waits || []).filter(w => !w.met).map(w => groupOf(w.fact) || w.fact) },
+  on: { label: "waiting on", of: it => (it.waits || []).filter(w => !w.met && !w.declined).map(w => groupOf(w.fact) || w.fact) },
 };
 const filters = () => Object.fromEntries(Object.keys(DIMS).map(d => [d, new Set(hashList(d))]));
 const passes = (it, sel) => Object.entries(sel).every(([d, vals]) => !vals.size || DIMS[d].of(it).some(v => vals.has(v)));
@@ -341,10 +345,16 @@ function carEl(it) {
   e.replaceChildren(make("div", "t", it.title), make("div", "s", `${String(it.id).slice(0, 7)} · ${who}`));
   if (it.state === "waiting" && (it.waits || []).length > 1) {
     const pips = make("div", "pips");
-    for (const w of it.waits) pips.appendChild(make("i", w.met ? "on" : ""));
+    for (const w of it.waits) pips.appendChild(make("i", w.met ? "on" : w.declined ? "no" : ""));
     e.appendChild(pips);
   }
-  e.title = [it.title, ...(it.waits || []).filter(w => !w.met && w.ask).map(w => "ask: " + w.ask)].join("\n");
+  // A wait answered "no" is not met and no longer holds the car. An open car
+  // carrying one is marked, since it otherwise looks like one that was approved.
+  const declined = (it.waits || []).filter(w => !w.met && w.declined);
+  e.classList.toggle("declined", declined.length > 0 && it.state !== "done" && it.state !== "cancelled");
+  e.title = [it.title,
+    ...declined.map(w => `declined ${w.fact}: ${w.declined.text}`),
+    ...(it.waits || []).filter(w => !w.met && !w.declined && w.ask).map(w => "ask: " + w.ask)].join("\n");
   if (it.lease && it.lease.ttl_seconds > 0) {
     e.dataset.expires = parseTime(it.lease.expires); e.dataset.ttl = it.lease.ttl_seconds;
     const bar = make("div", "lease"); bar.appendChild(make("i")); e.appendChild(bar);
@@ -639,9 +649,12 @@ function renderPanel(raw) {
   if ((it.waits || []).length) {
     panel.appendChild(make("h3", "", "waits on"));
     for (const w of it.waits) {
-      const d = make("div", "w" + (w.met ? " met" : ""));
-      d.append(make("code", "", (w.met ? "✓ " : "○ ") + w.fact));
+      const no = !w.met && w.declined;
+      const d = make("div", "w" + (w.met ? " met" : no ? " no" : ""));
+      d.append(make("code", "", (w.met ? "✓ " : no ? "✗ " : "○ ") + w.fact));
       if (w.ask) d.appendChild(make("div", "ask", w.ask));
+      if (no) d.appendChild(make("div", "said no", `declined by ${no.for_user ? no.by + " for " + no.for_user : no.by}: ${no.text}`));
+      else if (w.met && w.settled && w.settled.answer) d.appendChild(make("div", "said", `answered: ${w.settled.answer}`));
       panel.appendChild(d);
     }
   }

@@ -231,6 +231,17 @@ only on the user's say-so; subagents never take leases).
   `--json` path may call a painter. Only `main` decides it (`painting`);
   `runAt` must not, because tests call it concurrently and into buffers. A
   line a shared renderer builds for stderr goes through `unpainted`.
+- **A decline must never read as approval** (`fact.decline`,
+  `docs/WEAVE.md` §4). It leaves the fact not true and wakes the waiters
+  anyway, so the only thing separating "approved" from "refused" on a woken
+  item is the marker: `Wait.Declined` in the fold, `waits[].declined` in
+  JSON, `!! declined` in `itemLine`. `State.Unmet` is "waits holding the
+  item" and leaves declined ones out; code that means "facts not true" wants
+  `Met`, and code that lists an item's open questions must not treat
+  `!met` alone as open (`lanes.html` did until it checked `declined`).
+- **A lease renews to its own length, from the log** (`lastLease`). The
+  `expires` on an `agent.seen` is ignored on read; using it made a
+  `--ttl 2m` lease a 30-minute one on the holder's next call.
 - **`notify=` gets log text through the environment only** (`cmd/wv/views.go`).
   Splicing a title or an ask into the command line is shell injection by
   whoever registers an item.

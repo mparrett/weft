@@ -171,6 +171,7 @@ func cmdMine(e *env, args []string) int {
 	for _, state := range []string{weave.StateDoing, weave.StateReady, weave.StateWaiting} {
 		for _, it := range groups[state] {
 			fmt.Fprintln(e.stdout, itemLine(st, it, width, now))
+			printAnswers(e, st, it, now)
 			if state != weave.StateWaiting {
 				continue
 			}
@@ -270,6 +271,9 @@ func cmdWho(e *env, args []string) int {
 		return exitOK
 	}
 	fmt.Fprintf(e.stdout, "%s  %s\n", cFact(fact), cState("not yet", 0))
+	if d := st.Declined[fact]; d != nil {
+		fmt.Fprintf(e.stdout, "  last answer: %s\n", declineText(d))
+	}
 	fmt.Fprintln(e.stdout, "  can be made true by")
 	producers := st.Producers(fact, now)
 	for _, pr := range producers {

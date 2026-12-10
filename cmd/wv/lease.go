@@ -29,11 +29,14 @@ const renewEvery = 6
 // the TTL each waiting item recorded, which can be shorter than the caller's:
 // heartbeating at a sixth of the caller's 3h while an item's window is 10m
 // leaves a polling owner looking dead for most of every half hour.
-func needsSeen(st *weave.State, by string, now time.Time, ttl time.Duration) bool {
+func needsSeen(st *weave.State, by string, now time.Time) bool {
 	var window time.Duration
 	waiting := false
 	for _, it := range st.OwnedBy(by) {
-		if l := st.LeaseOf(it, now); l != nil && l.Holder == by && l.Expires.Sub(now) < ttl-ttl/renewEvery {
+		// A renewal puts the lease one of its own lengths out again, so its
+		// length is the clock: with the caller's TTL here, a short --ttl
+		// lease would be renewed on every call.
+		if l := st.LeaseOf(it, now); l != nil && l.Holder == by && l.Expires.Sub(now) < l.Length-l.Length/renewEvery {
 			return true
 		}
 		if st.StateOf(it, now) == weave.StateWaiting {
@@ -64,12 +67,12 @@ func (e *env) touch() {
 	by, _ := resolveActor(dir)
 	now := e.now()
 	st, err := e.foldState(s.Fold)
-	if err != nil || !needsSeen(st, by, now, e.ttl) {
+	if err != nil || !needsSeen(st, by, now) {
 		return
 	}
 	_ = s.Mutate(func(fold func(func(event.Event) error) error) ([]event.Event, error) {
 		st, err := e.foldState(fold)
-		if err != nil || !needsSeen(st, by, now, e.ttl) {
+		if err != nil || !needsSeen(st, by, now) {
 			return nil, err
 		}
 		ev := weave.AgentSeen(by, now, now.Add(e.ttl))
