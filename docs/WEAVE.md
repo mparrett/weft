@@ -93,6 +93,11 @@ own and appear in no weft log.
   Filters (repo, agent, workstream, what an item waits on) pick items, and the
   columns follow from what is left; a click on an item opens its details.
   Open groups, filters and the selected item live in the URL fragment.
+  Keys: `/` searches the filter values (each word typed must appear in a
+  value or its kind; Enter toggles and keeps the search open), `f` / `o` fold
+  or open every group, `c` clears filters, `r` replays the last change, `Esc`
+  closes the search, the key card, then the panel, and `?` shows the keys.
+  Keys are ignored while typing in a field.
   Read-only: the page shows the log, it never writes to it.
 
 **Deferred.** Grants (time-boxed "you may assert `user:alex:*` for me"),
