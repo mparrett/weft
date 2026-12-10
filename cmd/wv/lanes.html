@@ -82,7 +82,13 @@
   .note { position:absolute; font-size:11px; color:var(--faint); white-space:nowrap; }
   #empty { padding:40px; color:var(--muted); }
   /* Filters and folding: one row of chips; what is on lives in the URL fragment. */
-  .controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:0 22px 12px; font-size:12px; color:var(--muted); }
+  .controls { display:flex; flex-wrap:nowrap; align-items:center; gap:6px 8px; padding:0 22px 12px; font-size:12px; color:var(--muted);
+              height:40px; padding-top:2px; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+  .controls > * { flex:none; }
+  .controls .sep { width:1px; height:14px; background:var(--mark); margin:0 4px; }
+  .controls button.menu.on { background:transparent; color:var(--ink); border-color:var(--ink); }
+  .controls button.pill { background:var(--ink); color:var(--panel); border-color:var(--ink); }
+  .controls select { font:12px system-ui, sans-serif; color:var(--muted); background:transparent; border:1px solid var(--mark); border-radius:999px; padding:1px 8px; }
   .controls .dim { margin-left:8px; text-transform:uppercase; letter-spacing:.12em; font-size:10.5px; color:var(--faint); }
   .controls button { padding:1px 10px; font-size:12px; color:var(--muted); }
   .controls button.on { background:var(--ink); color:var(--panel); border-color:var(--ink); }
@@ -172,6 +178,7 @@
     <dt><kbd>o</kbd></dt><dd>open all groups</dd>
     <dt><kbd>c</kbd></dt><dd>clear filters</dd>
     <dt><kbd>r</kbd></dt><dd>replay the last change</dd>
+    <dt><kbd>s</kbd> / <kbd>S</kbd></dt><dd>next lane order / reverse it</dd>
     <dt><kbd>Esc</kbd></dt><dd>close the search, this card, then the panel</dd>
     <dt><kbd>?</kbd></dt><dd>show or hide this card</dd>
   </dl>
@@ -207,7 +214,16 @@ const short = id => {
   return s.slice(i + 1, i + 9) + " · " + s.slice(0, i);
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const HUES = ["#e0736a", "#5b9be0", "#55b585", "#e0b84a", "#b088e0", "#4fb5b5"];
+// Agent colours, laid out like tab20: ten hues from tab10's family, softened
+// and without its orange and grey (here "a person" and "nobody"), then a paler
+// partner of each. Partners sit ten apart, so neighbouring agents never get two
+// shades of one hue. The first six are the original palette, in its order, so
+// an agent keeps its colour. A light page washes cards out, which would make a
+// pale partner read as its base; there the partners are deep instead.
+const HUES = ["#e0736a", "#5b9be0", "#55b585", "#e0b84a", "#b088e0", "#4fb5b5", "#e38fc6", "#a98763", "#aeb24a", "#838ae6",
+  ...(matchMedia("(prefers-color-scheme: dark)").matches
+    ? ["#f0a39c", "#9bc3ef", "#93d3ad", "#efd38a", "#d2b8f1", "#8ed3d3", "#f1bddd", "#cdb193", "#d1d48b", "#b7bbf3"]
+    : ["#a8443c", "#2f6aa8", "#2c8058", "#a88116", "#7a52ad", "#24807f", "#ad5590", "#73563a", "#767a22", "#4c52ad"])];
 const factColor = c => c.dead || c.orphan ? "var(--bad)" : c.fact.startsWith("user:") ? "var(--user)"
   : (c.producers || []).some(p => p.kind === "adapter") ? "var(--adapter)" : "var(--muted)";
 
@@ -280,7 +296,48 @@ function view(snap) {
     const g0 = cols[cols.length - 1]; g0.orphan = g0.bad === members.length;
   }
   const key = f => folded(groupOf(f)) ? groupOf(f) : f;
-  return { ...snap, columns: cols, lanes: snap.lanes.map(l => ({ ...l, raw: l.waits, waits: [...new Set(l.waits.map(key))] })) };
+  const lanes = snap.lanes.map(l => ({ ...l, raw: l.waits, waits: [...new Set(l.waits.map(key))] }));
+  return { ...snap, columns: cols, lanes: sortLanes(lanes, cols) };
+}
+
+// Lane order. The server sends lanes busiest first, so "busiest" keeps its
+// order; the others re-sort what is left after filters and folds, stably, so
+// lanes that tie stay busiest first. Reverse flips the whole result.
+const SORTS = {
+  busiest: { label: "busiest", title: "lanes with the most items first" },
+  oldest: { label: "oldest waiting", title: "the lane whose oldest item was registered first, first" },
+  unblocks: { label: "unblocks most", title: "lanes whose facts, once true, would free the most items on the board first" },
+  agent: { label: "by agent", title: "lanes ordered by the agents whose items they hold, so each agent's lanes sit together" },
+  fact: { label: "by fact", title: "lanes ordered by the columns they wait on, left to right, so lanes sharing a fact sit together" },
+};
+const who = it => (it.lease && it.lease.holder) || it.owner || "";
+const sortOf = () => { const k = hashList("sort")[0]; return SORTS[k] ? k : "busiest"; };
+const reversed = () => hashList("rev")[0] === "1";
+function sortLanes(lanes, cols) {
+  const k = sortOf(), out = [...lanes];
+  const cmp = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? -1) - (b[i] ?? -1); if (d) return d; } return 0; };
+  if (k === "oldest") {
+    const t = l => Math.min(...l.items.map(i => parseTime(i.at)));
+    out.sort((a, b) => t(a) - t(b));
+  } else if (k === "unblocks") {
+    // An item moves once every fact it waits on is true, so a lane frees the
+    // items whose whole wait set is inside its own, itself included.
+    const frees = l => { const s = new Set(l.raw); return lanes.reduce((n, m) => n + (m.raw.every(f => s.has(f)) ? m.items.length : 0), 0); };
+    const n = new Map(lanes.map(l => [l, frees(l)]));
+    for (const l of lanes) l.frees = n.get(l);
+    out.sort((a, b) => n.get(b) - n.get(a));
+  } else if (k === "agent") {
+    // Agents rank as their depots do; anyone without one after them, by name.
+    const ids = [...new Set(lanes.flatMap(l => l.items.map(who)))].sort((a, b) => (depotRow[a] ?? 1e9) - (depotRow[b] ?? 1e9) || (a < b ? -1 : a > b ? 1 : 0));
+    const at = new Map(ids.map((id, i) => [id, i]));
+    const pos = l => [...new Set(l.items.map(who))].map(id => at.get(id)).sort((x, y) => x - y);
+    out.sort((a, b) => cmp(pos(a), pos(b)));
+  } else if (k === "fact") {
+    const at = new Map(cols.map((c, i) => [c.fact, i]));
+    const pos = l => l.waits.map(f => at.get(f) ?? 1e9).sort((x, y) => x - y);
+    out.sort((a, b) => cmp(pos(a), pos(b)));
+  }
+  return reversed() ? out.reverse() : out;
 }
 
 // ---------- geometry ----------
@@ -686,20 +743,37 @@ function clearFilters() {
 const anyFilter = () => Object.values(filters()).some(v => v.size);
 
 function renderControls(raw) {
+  // One row, always the same height: a menu per filter kind (the search,
+  // narrowed to that kind), the sort, then only the filters that are on, as
+  // pills. A board with forty repos and agents no longer pushes itself down.
   const box = document.getElementById("controls"); box.replaceChildren();
-  const btn = (text, on, click, title) => { const b = make("button", on ? "on" : "", text); b.onclick = click; if (title) b.title = title; box.appendChild(b); return b; };
+  const btn = (text, cls, click, title) => { const b = make("button", cls, text); b.onclick = click; if (title) b.title = title; box.appendChild(b); return b; };
   const open = openGroups();
   if (allGroups.length) {
-    btn("fold all", !open.size, () => setHash("open", []), "f");
-    btn("open all", open.has("*"), () => setHash("open", ["*"]), "o");
+    btn("fold all", !open.size ? "on" : "", () => setHash("open", []), "f");
+    btn("open all", open.has("*") ? "on" : "", () => setHash("open", ["*"]), "o");
+    box.appendChild(make("span", "sep"));
   }
-  let dim = null;
-  for (const c of chipValues(raw)) {
-    if (c.d !== dim) { dim = c.d; box.appendChild(make("span", "dim", c.kind)); }
-    btn(c.text, c.on, () => toggleFilter(c.d, c.v), c.v).appendChild(make("span", "n", c.n));
+  const chips = chipValues(raw), sel = filters();
+  for (const [d, dim] of Object.entries(DIMS)) {
+    const vals = chips.filter(c => c.d === d);
+    if (!vals.length) continue;
+    const b = btn(dim.label + " ▾", sel[d].size ? "menu on" : "menu", () => finder.open(d), `pick a ${dim.label} (/ searches them all)`);
+    b.appendChild(make("span", "n", String(vals.length)));
   }
-  if (anyFilter()) btn("clear filters", false, clearFilters, "c");
-  btn("/ find", false, () => finder.open(), "search the filters (/)");
+  box.appendChild(make("span", "sep"));
+  const pick = make("select"); pick.title = "lane order (s cycles, S reverses)";
+  for (const [name, o] of Object.entries(SORTS)) { const op = make("option", "", "sort: " + o.label); op.value = name; op.title = o.title; pick.appendChild(op); }
+  pick.value = sortOf(); pick.onchange = () => { setHash("sort", pick.value === "busiest" ? [] : [pick.value]); pick.blur(); };
+  box.appendChild(pick);
+  btn(reversed() ? "↑" : "↓", reversed() ? "on" : "", () => setHash("rev", reversed() ? [] : ["1"]), "reverse the lane order (S)");
+  btn("/ find", "", () => finder.open(), "search the filters (/)");
+  const on = chips.filter(c => c.on);
+  if (on.length) {
+    box.appendChild(make("span", "sep"));
+    for (const c of on) btn(`${c.kind}: ${c.text} ×`, "pill", () => toggleFilter(c.d, c.v), "remove this filter");
+    if (on.length > 1) btn("clear", "", clearFilters, "c");
+  }
 }
 
 // ---------- keyboard ----------
@@ -709,12 +783,15 @@ function renderControls(raw) {
 // leaves the box open for the next pick.
 const finder = (() => {
   const box = document.getElementById("finder"), input = box.querySelector("input"), list = box.querySelector(".hits");
-  let hits = [], cur = 0;
+  // A filter menu opens the search on one kind only: typing then narrows that
+  // kind's values, and "agent" cannot match a repo named agent-tools.
+  let hits = [], cur = 0, scope = null;
+  const hint = input.placeholder;
   const haystack = c => `${c.kind} ${c.d} ${c.text} ${c.v}`.toLowerCase();
   function render() {
     const raw = drawn && drawn.snap;
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    hits = raw ? chipValues(raw).filter(c => words.every(w => haystack(c).includes(w))) : [];
+    hits = raw ? chipValues(raw).filter(c => (!scope || c.d === scope) && words.every(w => haystack(c).includes(w))) : [];
     cur = Math.min(cur, Math.max(hits.length - 1, 0));
     list.replaceChildren();
     if (!hits.length) list.appendChild(make("div", "none", raw ? "no filter matches" : "nothing to filter"));
@@ -743,7 +820,11 @@ const finder = (() => {
   document.addEventListener("mousedown", ev => { if (!box.hidden && !box.contains(ev.target)) close(); });
   box.addEventListener("mousedown", ev => { if (ev.target !== input && !ev.target.closest(".hits")) ev.preventDefault(); });
   box.addEventListener("mouseup", () => { if (!box.hidden) input.focus(); });
-  function open() { keyCard(false); box.hidden = false; input.value = ""; cur = 0; render(); input.focus(); }
+  function open(only = null) {
+    keyCard(false); scope = only; box.hidden = false; input.value = ""; cur = 0;
+    input.placeholder = only ? `pick a ${DIMS[only].label}` : hint;
+    render(); input.focus();
+  }
   function close() { box.hidden = true; input.blur(); }
   return { open, close, isOpen: () => !box.hidden, refresh: () => { if (!box.hidden) render(); } };
 })();
@@ -759,6 +840,8 @@ document.addEventListener("keydown", ev => {
     c: () => { if (anyFilter()) clearFilters(); },
     r: () => { if (!replay.hidden && !replay.disabled) replay.click(); },
     "?": () => keyCard(),
+    s: () => { const ks = Object.keys(SORTS), n = ks[(ks.indexOf(sortOf()) + 1) % ks.length]; setHash("sort", n === "busiest" ? [] : [n]); },
+    S: () => setHash("rev", reversed() ? [] : ["1"]),
     // Innermost first: the search box, then the key card, then the panel.
     Escape: () => {
       if (finder.isOpen()) finder.close();
@@ -862,7 +945,7 @@ if (!DATA) {
   });
   // `wv board --serve` adds live.js, which feeds new snapshots through this.
   // Groups and filters redraw the board; selecting an item only opens the panel.
-  const viewKey = () => ["open", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
+  const viewKey = () => ["open", "sort", "rev", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
   let lastView = viewKey();
   window.addEventListener("hashchange", () => {
     const k = viewKey();
@@ -879,6 +962,9 @@ if (!DATA) {
   const older = prev && prev.version === DATA.version && prev.at < DATA.at ? prev : null;
   if (older) {
     if (moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; }
+    // view() is what finds the foldable groups; run it now so "fold all" is in
+    // the bar from the first frame, not added once the animation ends.
+    view(DATA); renderControls(DATA);
     enqueue(async () => { await transition(older, DATA); refreshUi(); });
   } else { show(DATA); refreshUi(); }
   // Opening an older copy must not replace the newer snapshot already stored.

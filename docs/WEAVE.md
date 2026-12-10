@@ -91,11 +91,22 @@ own and appear in no weft log.
   repository's pull requests (`pr:<owner/repo>`) and all `time:` facts fold
   into one column per group once a group has two or more; a click opens it.
   Filters (repo, agent, workstream, what an item waits on) pick items, and the
-  columns follow from what is left; a click on an item opens its details.
-  Open groups, filters and the selected item live in the URL fragment.
-  Keys: `/` searches the filter values (each word typed must appear in a
-  value or its kind; Enter toggles and keeps the search open), `f` / `o` fold
-  or open every group, `c` clears filters, `r` replays the last change, `Esc`
+  columns follow from what is left; a click on an item opens its details. The
+  controls are one row of fixed height: a menu per filter kind (the search,
+  limited to that kind), the lane order, and the filters that are on, as
+  pills. Lane order: busiest (the default, the server's order), oldest
+  waiting, unblocks most (the items whose whole wait set this lane's facts
+  cover), by agent (each lane's set of agents, in depot order) or by fact
+  (each lane's columns, left to right, so lanes sharing a fact sit
+  together); any of them reversed. Cards take the colour of their agent:
+  ten hues, then a partner shade of each (paler on a dark page, deeper on a
+  light one), so twenty agents before a colour repeats; a person's colour
+  and "nobody"'s grey are not among them.
+  Open groups, filters, the lane order and the selected item live in the URL
+  fragment. Keys: `/` searches the filter values (each word typed must
+  appear in a value or its kind; Enter toggles and keeps the search open),
+  `f` / `o` fold or open every group, `c` clears filters, `s` / `S` step
+  through the lane orders / reverse, `r` replays the last change, `Esc`
   closes the search, the key card, then the panel, and `?` shows the keys.
   Keys are ignored while typing in a field.
   Read-only, except that a board served with `--answer` lets the person it
