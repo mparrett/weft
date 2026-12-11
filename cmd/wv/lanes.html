@@ -80,7 +80,7 @@
   .depot .s { font-size:11px; color:var(--muted); }
   .depot.quiet { opacity:.5; }
   .depot { cursor:pointer; }  .depot:hover { filter:brightness(1.15); }
-  .depot.sel { outline:2px solid var(--c); outline-offset:2px; opacity:1; }
+  .depot.sel, .depot:focus-visible { outline:2px solid var(--c); outline-offset:2px; opacity:1; }
   .token { position:absolute; left:0; top:0; z-index:5; padding:1px 8px; border-radius:9px; background:var(--ok); color:var(--panel);
            font:600 11.5px ui-monospace, Menlo, monospace; white-space:nowrap; }
   .token.relayed { background:var(--user); }
@@ -649,10 +649,14 @@ function depotEl(a, G) {
   const kind = a.kind === "user" ? "person" : a.kind === "agent" && harness ? harness + " agent" : "agent";
   e.querySelector(".s").textContent = a.kind !== "user" && !a.live ? kind + " · quiet" : kind;
   e.classList.toggle("quiet", a.kind === "agent" && !a.live);
-  const [d, v] = actorFilter(a);
-  e.classList.toggle("sel", filters()[d].has(v));
+  // A person can also hold work, so either filter on them outlines their box.
+  const [d, v] = actorFilter(a), f = filters();
+  e.classList.toggle("sel", f[d].has(v) || f.agent.has(a.id));
   e.title = a.kind === "user" ? "show what waits on " + short(a.id) : "show " + short(a.id) + "'s items";
-  e.onclick = ev => { ev.stopPropagation(); toggleFilter(d, v); };
+  // The click goes on to the board, which closes the panel: its item may be filtered away.
+  e.onclick = () => toggleFilter(d, v);
+  e.tabIndex = 0; e.setAttribute("role", "button");
+  e.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); toggleFilter(d, v); } };
   return e;
 }
 function paint(snap, G) {
