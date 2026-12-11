@@ -507,7 +507,9 @@ function headroom(snap) {
   const mono = t => measure("12px ui-monospace, Menlo, monospace", t), note = t => t ? 6 + measure("11px system-ui, sans-serif", t) : 0;
   for (const c of snap.columns) {
     const [k, bad] = headNote(c), [head, tail] = headLines(c.fact);
-    w = Math.max(w, narrow() ? mono(c.fact) + note(k + bad) : Math.max(mono(head), mono(tail) + note(k + bad)));
+    // A column that settles shows "✓ <id>" in place of its note for a moment; leave room for that too.
+    const n = Math.max(note(k + bad), note("✓ 00000000"));
+    w = Math.max(w, narrow() ? mono(c.fact) + n : Math.max(mono(head), mono(tail) + n));
   }
   const rise = w * Math.sin(36 * Math.PI / 180) + (narrow() ? 16 : 30) * Math.cos(36 * Math.PI / 180);
   return Math.min(260, Math.max(110, Math.ceil((46 + rise + 12) / 20) * 20));
@@ -578,14 +580,14 @@ function layout(snap, G) {
     lane.items.forEach((it, i) => {
       // Past the third car a lane piles up; the pile is counted, not spread out.
       const pile = Math.max(0, i - (QUEUE - 1));
-      L.cars[it.id] = { x: G.qx(i) - pile * 4, y: y - pile * 3, zone: "queue" }; L.items[it.id] = it;
+      L.cars[it.id] = { x: G.qx(i) - pile * 4, y: y - pile * 3 * ROW / 52, zone: "queue" }; L.items[it.id] = it;
     });
-    if (lane.items.length > QUEUE) L.more.push({ x: G.WEST + 4, y: y - 26, n: lane.items.length - QUEUE + 1 });
+    if (lane.items.length > QUEUE) L.more.push({ x: G.WEST + 4, y: y - ROW / 2, n: lane.items.length - QUEUE + 1 });
   });
   snap.ready.forEach((it, k) => { L.cars[it.id] = { x: k % 2 ? G.READY2 : G.READY, y: G.row(Math.floor(k / 2)), zone: "ready" }; L.items[it.id] = it; });
   for (const d of snap.doing) d.items.forEach((it, i) => {
     const pile = Math.max(0, i - 1), r = depotRow[d.agent] ?? 0;
-    L.cars[it.id] = { x: (i ? G.BAY2 : G.BAY) + pile * 6, y: G.row(r) - pile * 4, zone: "bay" }; L.items[it.id] = it;
+    L.cars[it.id] = { x: (i ? G.BAY2 : G.BAY) + pile * 6, y: G.row(r) - pile * 4 * ROW / 52, zone: "bay" }; L.items[it.id] = it;
   });
   for (const it of snap.done) L.items[it.id] ??= it;
   return L;
@@ -701,7 +703,8 @@ function headEl(c, G, settled) {
   // it, so the slant climbs half as high. Compact columns leave no room for a
   // second line beside the next label, so there it all stays on one.
   const [head, tail] = headLines(c.fact), k = make("span", "k");
-  if (settled) k.textContent = `✓ ${short(settled.by)}${settled.for_user ? " for " + short(settled.for_user) : ""}`;
+  // Just the id: the full "by … for …" lives in the tooltip, and headroom keeps room for this much.
+  if (settled) k.textContent = `✓ ${short(settled.by).split(" · ")[0]}`;
   else { const [note, bad] = headNote(c); k.append(note); if (bad) k.appendChild(make("span", "bad", bad)); }
   const l1 = e.querySelector(".l1"), l2 = e.querySelector(".l2");
   if (narrow()) { l1.replaceChildren(c.fact, k); l2.replaceChildren(); }
@@ -710,6 +713,7 @@ function headEl(c, G, settled) {
     ? `${c.members.length} facts${c.bad ? `, ${c.bad} of them nobody can make true` : ""}; click to show each:\n` + c.members.join("\n")
     : c.fact + (c.orphan ? "\nnobody can make this true" : "") + (c.dead ? "\ndead: " + (c.detail || "") : "") + "\n" + (c.producers || []).map(p => "can make it true: " + p.who + (p.item ? " (item " + String(p.item).slice(0, 7) + ")" : "")).join("\n")
       + (c.member ? `\nclick to fold ${c.member} back into one column` : "");
+  if (settled) e.title += `\nmade true by ${short(settled.by)}${settled.for_user ? " for " + short(settled.for_user) : ""}`;
   return e;
 }
 function barEl(key, fact, color) {

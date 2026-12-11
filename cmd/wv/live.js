@@ -102,7 +102,8 @@
           if (!r.ok) throw new Error(body.error || "HTTP " + r.status);
           drafts.delete(fact);
           sent.set(fact, { declining, text, woke: (body.woken || []).length });
-          settle(w, fact, sent.get(fact));
+          // A list can show one question under several items: settle every copy.
+          for (const o of panel.querySelectorAll(".w[data-open='1']")) if (o.dataset.fact === fact) settle(o, fact, sent.get(fact));
           // Going down a list, the next box below takes the focus.
           const next = [...panel.querySelectorAll(".answer textarea")].find(t => w.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
           if (next) next.focus();
