@@ -98,8 +98,9 @@ func (s *boardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	// The pages' only script is inline (plus live.js), their only request is
-	// for board.json; nothing else is allowed to load.
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'")
+	// for board.json, and their only image is the inline favicon; nothing
+	// else is allowed to load.
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:")
 	switch r.URL.Path {
 	case "/live.js":
 		h.Set("Content-Type", "text/javascript; charset=utf-8")

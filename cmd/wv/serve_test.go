@@ -49,6 +49,12 @@ func TestServeBoard(t *testing.T) {
 	if strings.Contains(page.Body.String(), boardMarker) {
 		t.Error("the served page still has the marker")
 	}
+	// The favicon is a data: URI, so the policy has to let data: images in
+	// or the tab shows the default icon and the console a violation.
+	if !strings.Contains(page.Body.String(), `<link rel="icon" href="data:image/svg+xml,`) ||
+		!strings.Contains(page.Header().Get("Content-Security-Policy"), "img-src data:") {
+		t.Error("the page's inline favicon and the policy's img-src are out of step")
+	}
 
 	if w := get(t, s, "/board.json", map[string]string{"If-None-Match": tag}); w.Code != http.StatusNotModified {
 		t.Errorf("unchanged board: %d, want 304", w.Code)
