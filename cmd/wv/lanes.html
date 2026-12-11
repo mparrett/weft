@@ -626,6 +626,8 @@ async function token(s, L, G) {
 // What is on screen: the snapshot drawn last and the geometry it was drawn in.
 // A transition that starts from it carries on in place; anything else redraws.
 let drawn = null;
+// How long the cards that only close a gap wait for the card that changed.
+const SETTLE_DELAY = 300;
 async function transition(prev, next) {
   const nextRaw = next;
   const chained = drawn && drawn.snap === prev;
@@ -664,19 +666,29 @@ async function transition(prev, next) {
     requestAnimationFrame(() => e.style.opacity = "");
   }
   // 3. Items drive to where the new snapshot puts them; finished ones leave along the top.
-  const moves = [], doneIds = new Set(next.done.map(i => i.id));
+  // The cards that changed (left, arrived, changed state) go first; the ones
+  // that only close up the gap behind them follow a beat later, so the eye can
+  // follow the change before the rest of the board shifts.
+  const moves = [], settle = [], doneIds = new Set(next.done.map(i => i.id));
+  let changed = false;
   for (const id of new Set([...Object.keys(P.cars), ...Object.keys(N.cars)])) {
     const from = pos[id], to = N.cars[id], it = N.items[id] || P.items[id];
     const e = carEl(it);
     if (!to) {
+      changed = true;
       if (doneIds.has(id)) moves.push(along(e, [from, { x: from.x, y: G.EXIT }, { x: G.W + 60, y: G.EXIT }], CW, CH, true));
       else { e.style.transition = "opacity .5s"; e.style.opacity = 0; }
       continue;
     }
     if (from && Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1) continue;
     const r = route(G, from, to, it), start = r.start || from;
-    put(e, start.x, start.y, CW, CH);
-    moves.push(along(e, [start, ...r.pts], CW, CH, false, !from));
+    const go = () => { put(e, start.x, start.y, CW, CH); return along(e, [start, ...r.pts], CW, CH, false, !from); };
+    if (from && P.items[id] && N.items[id] && P.items[id].state === N.items[id].state) settle.push(go);
+    else { changed = true; moves.push(go()); }
+  }
+  if (settle.length) {
+    if (changed) await sleep(SETTLE_DELAY);
+    for (const go of settle) moves.push(go());
   }
   // 4. Columns and bars nothing waits on any more fade once the cars are clear.
   await sleep(650);
