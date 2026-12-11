@@ -113,6 +113,8 @@ own and appear in no weft log.
   ten hues, then a partner shade of each (paler on a dark page, deeper on a
   light one), so twenty agents before a colour repeats; a person's colour
   and "nobody"'s grey are not among them.
+  A click on an actor filters the board to it: an agent to its own items, a
+  person to what waits on them; a second click clears it.
   Open groups, filters, bands, the lane order and the selected item live in
   the URL fragment. Keys: `/` searches the filter values (each word typed must
   appear in a value or its kind; Enter toggles and keeps the search open),
