@@ -516,7 +516,7 @@ function headroom(snap) {
 // ("pr:owner/repo" / "#12:merged"); anything else stays whole.
 const headLines = f => { const i = f.indexOf("#"); return /^(pr|gh):/.test(f) && i > 0 ? [f.slice(0, i), f.slice(i)] : [f, ""]; };
 // A group column's note: how many facts, and how many nobody can make true (in red).
-const headNote = c => c.group ? [`${c.members.length} facts`, c.bad ? ` · ${c.bad} ✗` : ""] : c.dead ? [`dead: ${c.detail || ""}`, ""] : ["", ""];
+const headNote = c => c.group ? [`${c.members.length} facts`, c.bad ? ` · ${c.bad} ✗` : ""] : c.dead ? ["dead", ""] : ["", ""];
 function geom(nCols, nRows, nDepots, top = 190) {
   TOP = top;
   const G = {};
@@ -708,7 +708,7 @@ function headEl(c, G, settled) {
   else { l1.replaceChildren(head); l2.replaceChildren(tail, k); }
   e.title = c.group
     ? `${c.members.length} facts${c.bad ? `, ${c.bad} of them nobody can make true` : ""}; click to show each:\n` + c.members.join("\n")
-    : c.fact + (c.orphan ? "\nnobody can make this true" : "") + "\n" + (c.producers || []).map(p => "can make it true: " + p.who + (p.item ? " (item " + String(p.item).slice(0, 7) + ")" : "")).join("\n")
+    : c.fact + (c.orphan ? "\nnobody can make this true" : "") + (c.dead ? "\ndead: " + (c.detail || "") : "") + "\n" + (c.producers || []).map(p => "can make it true: " + p.who + (p.item ? " (item " + String(p.item).slice(0, 7) + ")" : "")).join("\n")
       + (c.member ? `\nclick to fold ${c.member} back into one column` : "");
   return e;
 }
