@@ -85,6 +85,17 @@
   .controls { display:flex; flex-wrap:nowrap; align-items:center; gap:6px 8px; padding:0 22px 12px; font-size:12px; color:var(--muted);
               height:40px; padding-top:2px; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
   .controls > * { flex:none; }
+  /* A rule across the band's top, and its label in a small pill sitting on it. */
+  .bandrule { position:absolute; left:0; top:0; height:0; border-top:1px solid var(--mark); pointer-events:none; z-index:1; }
+  .bandlbl { position:absolute; left:0; top:0; height:17px; line-height:17px; padding:0 9px; border-radius:9px;
+             background:var(--road); font-size:11.5px; letter-spacing:.04em; color:var(--muted);
+             cursor:pointer; white-space:nowrap; z-index:2; }
+  .bandlbl:hover { color:var(--ink); }
+  .bandlbl.folded { color:var(--faint); }
+  .controls .seg { display:inline-flex; }
+  .controls .seg button { border-radius:0; margin-left:-1px; }
+  .controls .seg button:first-child { border-radius:999px 0 0 999px; margin-left:0; }
+  .controls .seg button:last-child { border-radius:0 999px 999px 0; }
   .controls .sep { width:1px; height:14px; background:var(--mark); margin:0 4px; }
   .controls button.menu.on { background:transparent; color:var(--ink); border-color:var(--ink); }
   .controls button.pill { background:var(--ink); color:var(--panel); border-color:var(--ink); }
@@ -174,10 +185,11 @@
   <h2>keys</h2>
   <dl>
     <dt><kbd>/</kbd></dt><dd>find a filter</dd>
-    <dt><kbd>f</kbd></dt><dd>fold all groups</dd>
-    <dt><kbd>o</kbd></dt><dd>open all groups</dd>
+    <dt><kbd>f</kbd></dt><dd>fold every fact group and band</dd>
+    <dt><kbd>o</kbd></dt><dd>open every fact group and band</dd>
     <dt><kbd>c</kbd></dt><dd>clear filters</dd>
     <dt><kbd>r</kbd></dt><dd>replay the last change</dd>
+    <dt><kbd>b</kbd></dt><dd>bands: off, open, folded</dd>
     <dt><kbd>s</kbd> / <kbd>S</kbd></dt><dd>next lane order / reverse it</dd>
     <dt><kbd>n</kbd> / <kbd>p</kbd>, <kbd>→</kbd> / <kbd>←</kbd></dt><dd>open the next / previous card</dd>
     <dt><kbd>Esc</kbd> or <kbd>x</kbd></dt><dd>close the search, this card, then the panel</dd>
@@ -250,9 +262,11 @@ const hashParts = () => Object.fromEntries(location.hash.slice(1).split("&").fil
 const decode = v => { try { return decodeURIComponent(v); } catch (_) { return v; } };
 const hashList = k => (hashParts()[k] || "").split(",").filter(Boolean).map(decode);
 const enc = v => encodeURIComponent(v).replace(/%3A/g, ":").replace(/%2F/g, "/");
-function setHash(k, vals) {
+function setHash(k, vals) { setHashes({ [k]: vals }); }
+// Several keys in one write, so the board redraws once.
+function setHashes(kv) {
   const h = hashParts();
-  if (vals.length) h[k] = vals.map(enc).join(","); else delete h[k];
+  for (const [k, vals] of Object.entries(kv)) if (vals.length) h[k] = vals.map(enc).join(","); else delete h[k];
   location.hash = Object.entries(h).map(([a, b]) => a + "=" + b).join("&");
 }
 const openGroups = () => new Set(hashList("open"));
@@ -275,6 +289,14 @@ const passes = (it, sel) => Object.entries(sel).every(([d, vals]) => !vals.size 
 const itemsOf = s => [...s.lanes.flatMap(l => l.items), ...s.ready, ...s.doing.flatMap(d => d.items)];
 function view(snap) {
   const sel = filters(), keep = it => passes(it, sel);
+  // Bands: first split every lane by the band's value, so a lane belongs to
+  // exactly one band (a wait set shared across bands is drawn once in each).
+  const bd = bandOf();
+  if (bd) snap = { ...snap, lanes: snap.lanes.flatMap(l => {
+    const by = new Map();
+    for (const it of l.items) { const v = BANDS[bd].of(it); if (!by.has(v)) by.set(v, []); by.get(v).push(it); }
+    return [...by].map(([v, items]) => ({ ...l, key: l.key + "\u0001" + v, band: v, items }));
+  }) };
   if (Object.values(sel).some(v => v.size)) {
     const lanes = snap.lanes.map(l => ({ ...l, items: l.items.filter(keep) })).filter(l => l.items.length);
     const used = new Set(lanes.flatMap(l => l.waits));
@@ -301,7 +323,79 @@ function view(snap) {
   }
   const key = f => folded(groupOf(f)) ? groupOf(f) : f;
   const lanes = snap.lanes.map(l => ({ ...l, raw: l.waits, waits: [...new Set(l.waits.map(key))] }));
-  return { ...snap, columns: cols, lanes: sortLanes(lanes, cols) };
+  return { ...snap, columns: cols, lanes: bd ? banded(lanes, cols) : sortLanes(lanes, cols) };
+}
+
+// Grouping lanes into bands, top to bottom: busiest band first, the lane
+// order chosen applies inside each. A folded band is one lane with no cards
+// and a bar wherever any of its lanes had one, so it still shows what holds it.
+// A missing value bands as "-", never "": the URL fragment drops empty
+// values, so a band keyed "" could never be folded on its own.
+const NONE = "-";
+const BANDS = {
+  repo: { label: "repo", of: it => it.ns || NONE, show: v => v === NONE ? "(no repo)" : v },
+  agent: { label: "agent", of: it => who(it) || NONE, show: v => v === NONE ? "(nobody)" : short(v) },
+};
+const bandOf = () => { const k = hashList("band")[0]; return BANDS[k] ? k : null; };
+const foldedBands = () => new Set(hashList("bfold"));
+// Bands are off, open or folded (plus mixed, once one band is opened by hand);
+// what they group by is remembered while they are off.
+let lastBand = "repo";
+const bandState = () => !bandOf() ? "off" : foldedBands().has("*") ? "folded" : foldedBands().size ? "mixed" : "open";
+function setBandState(st) {
+  const by = bandOf() || lastBand;
+  if (st === "off") { lastBand = by; setHashes({ band: [], bfold: [] }); }
+  else setHashes({ band: [by], bfold: st === "folded" ? ["*"] : [] });
+}
+function banded(lanes, cols) {
+  const by = new Map();
+  for (const l of lanes) { if (!by.has(l.band)) by.set(l.band, []); by.get(l.band).push(l); }
+  const n = ls => ls.reduce((k, l) => k + l.items.length, 0);
+  const bands = [...by].sort(([a, x], [b, y]) => n(y) - n(x) || (a < b ? -1 : a > b ? 1 : 0));
+  const fold = foldedBands(), all = fold.has("*"), out = [];
+  for (const [band, ls] of bands) {
+    if (all || fold.has(band)) {
+      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length,
+        waits: [...new Set(ls.flatMap(l => l.waits))], raw: [...new Set(ls.flatMap(l => l.raw || l.waits))] });
+    } else out.push(...sortLanes(ls, cols, lanes));
+  }
+  return out;
+}
+function toggleBand(b) {
+  const bd = bandOf(), all = foldedBands().has("*");
+  const f = all ? new Set(Object.keys(bandValues())) : foldedBands();
+  if (f.has(b)) f.delete(b); else f.add(b);
+  setHash("bfold", [...f]);
+}
+// Every band value on the board now, for unfolding one out of "fold all".
+function bandValues() {
+  const bd = bandOf(), raw = drawn && drawn.snap, out = {};
+  if (bd && raw) for (const l of raw.lanes) for (const it of l.items) out[BANDS[bd].of(it)] = 1;
+  return out;
+}
+// The band labels: a rule and a name over the first lane of each band, in a
+// layer of their own, redrawn whenever the board is.
+function drawBands(raw = drawn && drawn.snap, G = drawn && drawn.G) {
+  for (const e of stage.querySelectorAll(".bandlbl, .bandrule")) e.remove();
+  const bd = bandOf();
+  stage.classList.toggle("banded", !!bd);
+  if (!bd || !raw || !G) return;
+  const v = view(raw);
+  let prev = null;
+  v.lanes.forEach((l, r) => {
+    if (l.band === prev) return;
+    prev = l.band;
+    const n = v.lanes.filter(x => x.band === l.band).reduce((k, x) => k + (x.folded ?? x.items.length), 0);
+    const e = make("div", "bandlbl" + (l.folded != null ? " folded" : ""), (l.folded != null ? "▸ " : "▾ ") + BANDS[bd].show(l.band) + " · " + n + (l.folded != null ? " hidden" : ""));
+    const top = G.row(r) - ROW / 2;
+    const rule = make("div", "bandrule"); rule.style.transform = `translate(${G.WEST}px, ${top}px)`;
+    rule.style.width = (G.READY - G.WEST - CW / 2 - 20) + "px"; stage.appendChild(rule);
+    // Centred on the rule, except the first band's, which would cover the zone name above it.
+    e.style.transform = `translate(${G.WEST + 10}px, ${r ? top - 8 : top + 2}px)`;
+    e.title = l.folded != null ? "open this band" : "fold this band";
+    e.onclick = ev => { ev.stopPropagation(); toggleBand(l.band); };
+    stage.appendChild(e);
+  });
 }
 
 // Lane order. The server sends lanes busiest first, so "busiest" keeps its
@@ -317,7 +411,9 @@ const SORTS = {
 const who = it => (it.lease && it.lease.holder) || it.owner || "";
 const sortOf = () => { const k = hashList("sort")[0]; return SORTS[k] ? k : "busiest"; };
 const reversed = () => hashList("rev")[0] === "1";
-function sortLanes(lanes, cols) {
+// `pool` is every lane on the board: inside a band, "unblocks most" still
+// counts the items a lane would free anywhere, not only in its own band.
+function sortLanes(lanes, cols, pool = lanes) {
   const k = sortOf(), out = [...lanes];
   const cmp = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? -1) - (b[i] ?? -1); if (d) return d; } return 0; };
   if (k === "oldest") {
@@ -326,7 +422,7 @@ function sortLanes(lanes, cols) {
   } else if (k === "unblocks") {
     // An item moves once every fact it waits on is true, so a lane frees the
     // items whose whole wait set is inside its own, itself included.
-    const frees = l => { const s = new Set(l.raw); return lanes.reduce((n, m) => n + (m.raw.every(f => s.has(f)) ? m.items.length : 0), 0); };
+    const frees = l => { const s = new Set(l.raw); return pool.reduce((n, m) => n + (m.raw.every(f => s.has(f)) ? m.items.length : 0), 0); };
     const n = new Map(lanes.map(l => [l, frees(l)]));
     for (const l of lanes) l.frees = n.get(l);
     out.sort((a, b) => n.get(b) - n.get(a));
@@ -432,6 +528,8 @@ function drawGround(G) {
   // Zone names sit just above the lanes; the slanted fact names own the space higher up.
   const label = (x, t) => { const d = zoneLbl[t] = make("div", "colh", t); d.style.left = x + "px"; d.style.top = TOP - 44 + "px"; stage.appendChild(d); };
   label(G.WEST + 6, "waiting"); label(G.READY - CW / 2, "ready"); label(G.BAY - CW / 2, "doing");
+  // Actors, not agents: a person who holds work parks here too.
+  label(G.DEPOT, "actors");
   const note = (x, y, t) => { const d = make("div", "note", t); d.style.left = x + "px"; d.style.top = y + "px"; stage.appendChild(d); };
   note(G.WEST + 14, G.ROAD - 30, "new items and settled facts come back this way");
   note(G.W - 60, G.EXIT - 28, "done →");
@@ -645,6 +743,9 @@ async function transition(prev, next) {
     G = geom(need.cols, need.rows, need.nd);
     drawGround(G);
     P = paint(prev, G);
+    // A new ground wipes the band labels; put them back with the cards, or
+    // they blink out on every replay.
+    drawBands(raw, G);
     await sleep(500);
   }
   drawn = { snap: raw, G, dims: need };
@@ -669,6 +770,8 @@ async function transition(prev, next) {
   // The cards that changed (left, arrived, changed state) go first; the ones
   // that only close up the gap behind them follow a beat later, so the eye can
   // follow the change before the rest of the board shifts.
+  // Bands relabel as the cars set off for their new rows.
+  drawBands(nextRaw, G);
   const moves = [], settle = [], landing = [], doneIds = new Set(next.done.map(i => i.id));
   let changed = false;
   for (const id of new Set([...Object.keys(P.cars), ...Object.keys(N.cars)])) {
@@ -732,8 +835,9 @@ function summary(s) {
   const people = s.agents.filter(a => a.kind === "user").map(a => a.id + ":");
   const n = c => c.members ? c.members.length : 1;
   add(s.columns.filter(c => people.some(p => (c.group ? c.fact + ":" : c.fact).startsWith(p))).reduce((k, c) => k + n(c), 0), "facts waiting on people", "you");
-  const count = { waiting: s.lanes.reduce((n, l) => n + l.items.length, 0), ready: s.ready.length, doing: s.doing.reduce((n, d) => n + d.items.length, 0) };
+  const count = { waiting: s.lanes.reduce((n, l) => n + (l.folded ?? l.items.length), 0), ready: s.ready.length, doing: s.doing.reduce((n, d) => n + d.items.length, 0) };
   for (const [z, k] of Object.entries(count)) { add(k, z); if (zoneLbl[z]) zoneLbl[z].textContent = `${z} · ${k}`; }
+  if (zoneLbl.actors) zoneLbl.actors.textContent = `actors · ${s.agents.filter(a => depotRow[a.id] != null).length}`;
   add(s.columns.reduce((k, c) => k + (c.group ? c.bad : c.orphan || c.dead ? 1 : 0), 0), "nobody can make true", "bad");
 }
 
@@ -767,17 +871,18 @@ function clearFilters() {
 const anyFilter = () => Object.values(filters()).some(v => v.size);
 
 function renderControls(raw) {
-  // One row, always the same height: a menu per filter kind (the search,
-  // narrowed to that kind), the sort, then only the filters that are on, as
-  // pills. A board with forty repos and agents no longer pushes itself down.
+  // One row, always the same height, in three groups: what to show (a menu per
+  // filter kind, the search, the filters that are on), how to fold it (facts,
+  // then bands), and the lane order.
   const box = document.getElementById("controls"); box.replaceChildren();
   const btn = (text, cls, click, title) => { const b = make("button", cls, text); b.onclick = click; if (title) b.title = title; box.appendChild(b); return b; };
-  const open = openGroups();
-  if (allGroups.length) {
-    btn("fold all", !open.size ? "on" : "", () => setHash("open", []), "f");
-    btn("open all", open.has("*") ? "on" : "", () => setHash("open", ["*"]), "o");
-    box.appendChild(make("span", "sep"));
-  }
+  const seg = (label, opts) => {
+    box.appendChild(make("span", "dim", label));
+    const g = make("span", "seg");
+    for (const [text, on, click, title] of opts) { const b = make("button", on ? "on" : "", text); b.onclick = click; b.title = title; g.appendChild(b); }
+    box.appendChild(g);
+  };
+
   const chips = chipValues(raw), sel = filters();
   for (const [d, dim] of Object.entries(DIMS)) {
     const vals = chips.filter(c => c.d === d);
@@ -785,20 +890,36 @@ function renderControls(raw) {
     const b = btn(dim.label + " ▾", sel[d].size ? "menu on" : "menu", () => finder.open(d), `pick a ${dim.label} (/ searches them all)`);
     b.appendChild(make("span", "n", String(vals.length)));
   }
-  // Filters that are on come right after the menus, before sort and find, so a
-  // narrow window cuts off the controls that are always there, not these.
+  btn("/ find", "", () => finder.open(), "search the filters (/)");
   const on = chips.filter(c => c.on);
-  if (on.length) {
-    for (const c of on) btn(`${c.kind}: ${c.text} ×`, "pill", () => toggleFilter(c.d, c.v), "remove this filter");
-    if (on.length > 1) btn("clear", "", clearFilters, "c");
+  for (const c of on) btn(`${c.kind}: ${c.text} ×`, "pill", () => toggleFilter(c.d, c.v), "remove this filter");
+  if (on.length > 1) btn("clear", "", clearFilters, "c");
+  box.appendChild(make("span", "sep"));
+
+  const open = openGroups();
+  if (allGroups.length) {
+    // Lit only when every fact group is folded, or every one open; a mix lights neither.
+    const allOpen = open.has("*") || allGroups.every(g => open.has(g)), allFolded = !open.size;
+    seg("facts", [["folded", allFolded, () => setHash("open", []), "fold every fact group to one column (f folds bands too)"],
+                  ["open", allOpen && !allFolded, () => setHash("open", ["*"]), "open every fact group (o opens bands too)"]]);
+  }
+  const st = bandState();
+  seg("bands", [["off", st === "off", () => setBandState("off"), "one lane per wait set, no grouping (b cycles)"],
+                ["open", st === "open", () => setBandState("open"), "lanes grouped into bands (b cycles)"],
+                ["folded", st === "folded", () => setBandState("folded"), "each band folded to one row (b cycles)"]]);
+  if (bandOf()) {
+    const grp = make("select"); grp.title = "what the bands group by";
+    for (const [k, b] of Object.entries(BANDS)) { const op = make("option", "", "by " + b.label); op.value = k; grp.appendChild(op); }
+    grp.value = bandOf(); grp.onchange = () => { lastBand = grp.value; setHashes({ band: [grp.value], bfold: st === "folded" ? ["*"] : [] }); grp.blur(); };
+    box.appendChild(grp);
   }
   box.appendChild(make("span", "sep"));
+
   const pick = make("select"); pick.title = "lane order (s cycles, S reverses)";
   for (const [name, o] of Object.entries(SORTS)) { const op = make("option", "", "sort: " + o.label); op.value = name; op.title = o.title; pick.appendChild(op); }
   pick.value = sortOf(); pick.onchange = () => { setHash("sort", pick.value === "busiest" ? [] : [pick.value]); pick.blur(); };
   box.appendChild(pick);
   btn(reversed() ? "↑" : "↓", reversed() ? "on" : "", () => setHash("rev", reversed() ? [] : ["1"]), "reverse the lane order (S)");
-  btn("/ find", "", () => finder.open(), "search the filters (/)");
 }
 
 // ---------- keyboard ----------
@@ -882,8 +1003,9 @@ document.addEventListener("keydown", ev => {
   const replay = document.getElementById("replay");
   const keys = {
     "/": () => finder.open(),
-    f: () => setHash("open", []),
-    o: () => setHash("open", ["*"]),
+    f: () => setHashes(bandOf() ? { open: [], bfold: ["*"] } : { open: [] }),
+    o: () => setHashes(bandOf() ? { open: ["*"], bfold: [] } : { open: ["*"] }),
+    b: () => setBandState({ off: "open", open: "folded", mixed: "folded", folded: "off" }[bandState()]),
     c: () => { if (anyFilter()) clearFilters(); },
     r: () => { if (!replay.hidden && !replay.disabled) replay.click(); },
     "?": () => keyCard(),
@@ -953,7 +1075,7 @@ function renderPanel(raw) {
 }
 // live.js may hang extra controls on the panel; a page written to a file has none.
 let panelHook = null;
-function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); } }
+function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); drawBands(); } }
 
 function show(snap) {
   // Depots first: the "by agent" lane order, inside view(), ranks by them.
@@ -999,7 +1121,7 @@ if (!DATA) {
   });
   // `wv board --serve` adds live.js, which feeds new snapshots through this.
   // Groups and filters redraw the board; selecting an item only opens the panel.
-  const viewKey = () => ["open", "sort", "rev", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
+  const viewKey = () => ["open", "sort", "rev", "band", "bfold", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
   let lastView = viewKey();
   window.addEventListener("hashchange", () => {
     const k = viewKey();
