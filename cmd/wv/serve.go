@@ -268,7 +268,9 @@ func (s *boardServer) answer(w http.ResponseWriter, r *http.Request) {
 	// The token travels in a header, so a plain cross-site form cannot send
 	// it; a page that could is not this one, and the Origin says so.
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Weave-Token")), []byte(s.token)) != 1 {
-		refuse(http.StatusForbidden, "this board's page did not send this")
+		// Almost always a tab opened before the board was restarted: each run
+		// makes a new token, so say what fixes it.
+		refuse(http.StatusForbidden, "this page is from an earlier run of the board: reload it, then answer again")
 		return
 	}
 	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {

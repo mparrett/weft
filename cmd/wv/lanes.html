@@ -43,6 +43,16 @@
   .car .pips i { width:5px; height:5px; border-radius:50%; background:var(--faint); }
   .car .pips i.on { background:var(--ok); }
   .car .pips i.no { background:var(--bad); }
+  body.narrow .car { width:112px; }
+  body.narrow .depot { width:96px; }
+  body.compact .car { height:22px; padding:3px 22px 3px 10px; border-radius:8px 11px 11px 8px; }
+  body.compact .car::after { border-radius:0 11px 11px 0; width:12px; }
+  body.compact .car .t { font-size:12px; }
+  body.compact .car .s { display:none; }
+  body.compact .car .pips { top:auto; bottom:2px; }
+  body.compact .bar { height:26px; }
+  body.compact .depot { height:24px; padding:3px 10px; }
+  body.compact .depot .s { display:none; }
   .car.declined { outline:1.5px solid var(--bad); outline-offset:2px; }
   /* A doing item's lease: a thin bar that drains toward expiry, amber in its last fifth; a lapsed one is outlined. */
   .car .lease { position:absolute; left:12px; right:24px; bottom:1px; height:2px; border-radius:1px; background:color-mix(in srgb, var(--ink) 12%, transparent); }
@@ -56,7 +66,11 @@
   .head .rule { position:absolute; left:-.5px; top:10px; width:1px; background:color-mix(in srgb, var(--fc) 35%, transparent); }
   .head .lbl { position:absolute; left:6px; bottom:10px; white-space:nowrap; transform-origin:0 100%; transform:rotate(-36deg);
                font:12px ui-monospace, Menlo, monospace; color:var(--fc); }
+  .head .l1, .head .l2 { line-height:14px; }
+  .head .l2:empty { display:none; }
   .head .k { font:11px system-ui, sans-serif; color:var(--muted); margin-left:6px; }
+  .head .l2 > .k:first-child { margin-left:0; }
+  .head .k .bad { color:var(--bad); }
   .head.orphan .lbl { text-decoration: underline dotted; }
   /* A group of facts (all of one person's, one repo's PRs) folds into one column; its label toggles it. */
   .head.g .lbl { cursor:pointer; font-weight:650; }
@@ -117,6 +131,19 @@
            border-radius:16px; box-shadow:inset 5px 0 0 var(--c, var(--mark)), 0 12px 40px rgba(0,0,0,.35); }
   #panel h2 { font-size:16px; line-height:1.35; margin:0 28px 6px 0; font-weight:650; }
   #panel .x { position:absolute; top:12px; right:12px; padding:0 9px; }
+  #panel .back { padding:0 9px; margin:0 0 10px; font-size:12px; }
+  /* A question can carry a long path with no break in it; wrap it rather than scroll sideways. */
+  #panel { overflow-wrap:anywhere; }
+  #panel .item { padding:10px 14px 12px 14px; margin:0 0 10px; border-radius:10px; cursor:pointer;
+                 background:color-mix(in srgb, var(--c) 14%, var(--panel)); }
+  #panel .item .t .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:8px; vertical-align:1px; background:var(--c); }
+  #panel .item:hover { background:color-mix(in srgb, var(--c) 22%, var(--panel)); }
+  #panel .item .answer { margin-top:10px; }
+  #panel .item .t { font-size:13.5px; font-weight:600; line-height:1.35; }
+  #panel .item .q { border-top:0; padding:3px 0 0; font-size:12.5px; }
+  #panel .item .q code { font:11.5px ui-monospace, Menlo, monospace; color:var(--ink); }
+  #panel .item .m { font-size:11.5px; color:var(--faint); margin:2px 0 6px; }
+  .car.dim { opacity:.18 !important; }
   #panel .id { font:11.5px ui-monospace, Menlo, monospace; color:var(--faint); word-break:break-all; margin-bottom:12px; }
   #panel .state { display:inline-block; padding:0 8px; border-radius:9px; font-size:11.5px; font-weight:650; margin-right:6px;
                   background:color-mix(in srgb, var(--c, var(--mark)) 30%, var(--panel)); }
@@ -195,6 +222,7 @@
     <dt><kbd>c</kbd></dt><dd>clear filters</dd>
     <dt><kbd>r</kbd></dt><dd>replay the last change</dd>
     <dt><kbd>b</kbd></dt><dd>bands: off, open, folded</dd>
+    <dt><kbd>d</kbd> / <kbd>D</kbd></dt><dd>rows / columns: normal or compact</dd>
     <dt><kbd>s</kbd> / <kbd>S</kbd></dt><dd>next lane order / reverse it</dd>
     <dt><kbd>n</kbd> / <kbd>p</kbd>, <kbd>→</kbd> / <kbd>←</kbd></dt><dd>open the next / previous card</dd>
     <dt><kbd>Esc</kbd> or <kbd>x</kbd></dt><dd>close the search, this card, then the panel</dd>
@@ -395,8 +423,7 @@ function drawBands(raw = drawn && drawn.snap, G = drawn && drawn.G) {
     const top = G.row(r) - ROW / 2;
     const rule = make("div", "bandrule"); rule.style.transform = `translate(${G.WEST}px, ${top}px)`;
     rule.style.width = (G.READY - G.WEST - CW / 2 - 20) + "px"; stage.appendChild(rule);
-    // Centred on the rule, except the first band's, which would cover the zone name above it.
-    e.style.transform = `translate(${G.WEST + 10}px, ${r ? top - 8 : top + 2}px)`;
+    e.style.transform = `translate(${G.WEST + 10}px, ${top - 8.5}px)`;
     e.title = l.folded != null ? "open this band" : "fold this band";
     e.onclick = ev => { ev.stopPropagation(); toggleBand(l.band); };
     stage.appendChild(e);
@@ -446,22 +473,69 @@ function sortLanes(lanes, cols, pool = lanes) {
 }
 
 // ---------- geometry ----------
-const CW = 148, CH = 36, ROW = 52, TOP = 190, QUEUE = 3;
-function geom(nCols, nRows, nDepots) {
+// Two densities. Compact is a vertical squeeze: one-line cards (title only),
+// thinner lanes and bars, one-line actors; widths stay so titles keep their room.
+const DENSITY = {
+  normal:  { CH: 36, ROW: 52, TRACK: 40, BAR: 44, ACTOR: 40 },
+  compact: { CH: 22, ROW: 30, TRACK: 26, BAR: 26, ACTOR: 24 },
+};
+// Compact columns squeeze the other way: narrower cards, fact columns and actors.
+const WIDTH = {
+  normal:  { CW: 148, COLW: 52, AW: 130 },
+  compact: { CW: 112, COLW: 34, AW: 96 },
+};
+const compact = () => hashList("dense")[0] === "1";
+const narrow = () => hashList("narrow")[0] === "1";
+const QUEUE = 3;
+// TOP is where the zone names sit; above it the slanted column labels need room.
+// It is sized to the longest label (see headroom), set by geom.
+let TOP = 190;
+let CH, ROW, TRACK, BAR, ACTOR, CW, COLW, AW;
+function setDensity() {
+  ({ CH, ROW, TRACK, BAR, ACTOR } = DENSITY[compact() ? "compact" : "normal"]);
+  ({ CW, COLW, AW } = WIDTH[narrow() ? "compact" : "normal"]);
+  document.body.classList.toggle("compact", compact());
+  document.body.classList.toggle("narrow", narrow());
+}
+setDensity();
+// Height the slanted labels need above the zone names: a label rotated 36°
+// rises by its width × sin 36°. Snapped to 20px so a few more characters do
+// not shift the board, with a floor that keeps the zone names below the exit road.
+const measure = (() => { const c = document.createElement("canvas").getContext("2d"); return (font, t) => { c.font = font; return c.measureText(t).width; }; })();
+function headroom(snap) {
+  let w = 0;
+  const mono = t => measure("12px ui-monospace, Menlo, monospace", t), note = t => t ? 6 + measure("11px system-ui, sans-serif", t) : 0;
+  for (const c of snap.columns) {
+    const [k, bad] = headNote(c), [head, tail] = headLines(c.fact);
+    w = Math.max(w, narrow() ? mono(c.fact) + note(k + bad) : Math.max(mono(head), mono(tail) + note(k + bad)));
+  }
+  const rise = w * Math.sin(36 * Math.PI / 180) + (narrow() ? 16 : 30) * Math.cos(36 * Math.PI / 180);
+  return Math.min(260, Math.max(110, Math.ceil((46 + rise + 12) / 20) * 20));
+}
+// Where a fact name breaks in two: a pull request before its number
+// ("pr:owner/repo" / "#12:merged"); anything else stays whole.
+const headLines = f => { const i = f.indexOf("#"); return /^(pr|gh):/.test(f) && i > 0 ? [f.slice(0, i), f.slice(i)] : [f, ""]; };
+// A group column's note: how many facts, and how many nobody can make true (in red).
+const headNote = c => c.group ? [`${c.members.length} facts`, c.bad ? ` · ${c.bad} ✗` : ""] : c.dead ? [`dead: ${c.detail || ""}`, ""] : ["", ""];
+function geom(nCols, nRows, nDepots, top = 190) {
+  TOP = top;
   const G = {};
   G.WEST = 22;
   G.GATE = G.WEST + 24 + QUEUE * (CW + 10) + 10;
-  G.col = i => G.GATE + 26 + i * 52;
+  G.col = i => G.GATE + 26 + i * COLW;
   G.READY = Math.max(G.col(Math.max(nCols, 1) - 1) + 80, G.GATE + 150) + CW / 2;
   G.READY2 = G.READY + CW + 10;
   G.MID = G.READY2 + CW / 2 + 28;
   G.BAY = G.MID + 28 + CW / 2;
   G.BAY2 = G.BAY + CW + 10;
   G.DEPOT = G.BAY2 + CW / 2 + 24;
-  G.EAST = G.DEPOT + 130 + 26;
+  G.EAST = G.DEPOT + AW + 26;
   G.W = G.EAST + 24;
   G.rows = Math.max(nRows, nDepots, 3);
-  G.row = r => TOP + r * ROW;
+  // Bands put a pill on the rule above their first lane; the first band's
+  // needs room below the zone names, so a banded board starts a little lower.
+  const pad = bandOf() ? 14 : 0;
+  G.row = r => TOP + pad + r * ROW;
   G.ROAD = G.row(G.rows) + 18;
   G.H = G.ROAD + 40;
   G.EXIT = 46;
@@ -484,11 +558,16 @@ function placeDepots(snaps, keep) {
     if (a.kind === "agent" && !agents.includes(a.id)) agents.push(a.id);
     if (a.kind === "user" && !people.includes(a.id)) people.push(a.id);
   }
-  agents.forEach((id, i) => depotRow[id] = i);
-  people.forEach((id, i) => depotRow[id] = agents.length + (agents.length ? 1 : 0) + i);
+  // People first, so the person reading finds themselves without scrolling;
+  // a blank row, then the agents. An agent's colour follows its place among
+  // the agents, not its row, so the people above do not repaint it.
+  for (const k of Object.keys(agentIdx)) delete agentIdx[k];
+  people.forEach((id, i) => depotRow[id] = i);
+  agents.forEach((id, i) => { depotRow[id] = people.length + (people.length ? 1 : 0) + i; agentIdx[id] = i; });
   return agents.length + (people.length ? people.length + 1 : 0);
 }
-const hueOf = id => id && id.startsWith("user:") ? "var(--user)" : depotRow[id] != null ? hueAt(depotRow[id]) : "var(--faint)";
+const agentIdx = {};
+const hueOf = id => id && id.startsWith("user:") ? "var(--user)" : agentIdx[id] != null ? hueAt(agentIdx[id]) : "var(--faint)";
 
 function layout(snap, G) {
   const L = { cars: {}, heads: {}, bars: {}, items: {}, more: [] };
@@ -529,7 +608,7 @@ function drawGround(G) {
   road(G.WEST - 9, G.ROAD - 9, G.EAST - G.WEST + 18, 18);
   road(G.WEST - 9, TOP - 20, 18, G.ROAD - TOP + 29);
   road(G.MID - 9, G.EXIT - 9, G.W - G.MID + 9, 18);
-  for (let r = 0; r < G.rows; r++) { const b = make("div", "band"); Object.assign(b.style, { left: G.WEST + "px", top: G.row(r) - 20 + "px", width: G.MID - G.WEST + "px" }); stage.appendChild(b); }
+  for (let r = 0; r < G.rows; r++) { const b = make("div", "band"); Object.assign(b.style, { left: G.WEST + "px", top: G.row(r) - TRACK / 2 + "px", height: TRACK + "px", width: G.MID - G.WEST + "px" }); stage.appendChild(b); }
   // Zone names sit just above the lanes; the slanted fact names own the space higher up.
   const label = (x, t) => { const d = zoneLbl[t] = make("div", "colh", t); d.style.left = x + "px"; d.style.top = TOP - 44 + "px"; stage.appendChild(d); };
   label(G.WEST + 6, "waiting"); label(G.READY - CW / 2, "ready"); label(G.BAY - CW / 2, "doing");
@@ -608,7 +687,7 @@ function headEl(c, G, settled) {
   if (!e) {
     e = el["head\u0000" + c.fact] = make("div", "head");
     const lbl = make("div", "lbl");
-    lbl.append(make("span", "", c.fact), make("span", "k"));
+    lbl.append(make("div", "l1"), make("div", "l2"));
     lbl.onclick = () => e.dataset.group && toggleGroup(e.dataset.group);
     e.append(make("div", "dot"), make("div", "rule"), lbl);
     e.style.opacity = 0; stage.appendChild(e);
@@ -618,12 +697,17 @@ function headEl(c, G, settled) {
   e.classList.toggle("orphan", !settled && (c.orphan || c.dead));
   e.classList.toggle("g", !!c.group); e.classList.toggle("member", !!c.member);
   if (c.group || c.member) e.dataset.group = c.group || c.member; else delete e.dataset.group;
-  e.querySelector(".k").textContent = c.group
-    ? `${c.members.length} facts${c.bad ? ` · ${c.bad} nobody can make true` : ""}`
-    : settled ? `✓ ${short(settled.by)}${settled.for_user ? " for " + short(settled.for_user) : ""}`
-    : c.dead ? `dead: ${c.detail || ""}` : "";
+  // Two lines in normal columns: the name, then which one and the note under
+  // it, so the slant climbs half as high. Compact columns leave no room for a
+  // second line beside the next label, so there it all stays on one.
+  const [head, tail] = headLines(c.fact), k = make("span", "k");
+  if (settled) k.textContent = `✓ ${short(settled.by)}${settled.for_user ? " for " + short(settled.for_user) : ""}`;
+  else { const [note, bad] = headNote(c); k.append(note); if (bad) k.appendChild(make("span", "bad", bad)); }
+  const l1 = e.querySelector(".l1"), l2 = e.querySelector(".l2");
+  if (narrow()) { l1.replaceChildren(c.fact, k); l2.replaceChildren(); }
+  else { l1.replaceChildren(head); l2.replaceChildren(tail, k); }
   e.title = c.group
-    ? `${c.members.length} facts, click to show each:\n` + c.members.join("\n")
+    ? `${c.members.length} facts${c.bad ? `, ${c.bad} of them nobody can make true` : ""}; click to show each:\n` + c.members.join("\n")
     : c.fact + (c.orphan ? "\nnobody can make this true" : "") + "\n" + (c.producers || []).map(p => "can make it true: " + p.who + (p.item ? " (item " + String(p.item).slice(0, 7) + ")" : "")).join("\n")
       + (c.member ? `\nclick to fold ${c.member} back into one column` : "");
   return e;
@@ -634,14 +718,28 @@ function barEl(key, fact, color) {
   e.dataset.fact = fact; e.style.setProperty("--fc", color);
   return e;
 }
-// A click on an actor filters the board to it. For an agent that is its own
-// items; for a person, what waits on them, which is the question a person asks.
-const actorFilter = a => a.kind === "user" ? ["on", a.id] : ["agent", a.id];
+// A click on an actor focuses it: its items stay bright, the rest dim, and the
+// panel lists them. An agent's items are its own; a person's are the ones that
+// wait on them, which is the question a person asks.
+const focusOf = () => hashList("actor")[0] || null;
+function actorItems(raw, id) {
+  const all = [...raw.lanes.flatMap(l => l.items), ...raw.ready, ...raw.doing.flatMap(d => d.items)];
+  if (id.startsWith("user:")) {
+    const mine = f => f.startsWith(id + ":");
+    return all.filter(it => (it.waits || []).some(w => !w.met && !w.declined && mine(w.fact)) || who(it) === id);
+  }
+  return all.filter(it => who(it) === id);
+}
+function applyFocus(raw) {
+  const id = focusOf(), on = id && raw ? new Set(actorItems(raw, id).map(i => i.id)) : null;
+  for (const [k, e] of Object.entries(el)) if (k.startsWith("car\u0000")) e.classList.toggle("dim", !!on && !on.has(k.slice(4)));
+  for (const e of stage.querySelectorAll(".depot")) e.classList.toggle("sel", e.dataset.id === id);
+}
 function depotEl(a, G) {
   let e = el["depot\u0000" + a.id];
   if (!e) { e = el["depot\u0000" + a.id] = make("div", "depot"); e.append(make("div", "n"), make("div", "s")); stage.appendChild(e); }
   e.style.setProperty("--c", hueOf(a.id));
-  e.style.transform = `translate(${G.DEPOT}px, ${G.row(depotRow[a.id]) - 20}px)`;
+  e.style.transform = `translate(${G.DEPOT}px, ${G.row(depotRow[a.id]) - ACTOR / 2}px)`;
   // The card is too narrow for "<id> · <harness>" on one line, so the
   // harness moves to the line under the name, where "agent" was.
   const [id, harness] = short(a.id).split(" · ");
@@ -649,14 +747,13 @@ function depotEl(a, G) {
   const kind = a.kind === "user" ? "person" : a.kind === "agent" && harness ? harness + " agent" : "agent";
   e.querySelector(".s").textContent = a.kind !== "user" && !a.live ? kind + " · quiet" : kind;
   e.classList.toggle("quiet", a.kind === "agent" && !a.live);
-  // A person can also hold work, so either filter on them outlines their box.
-  const [d, v] = actorFilter(a), f = filters();
-  e.classList.toggle("sel", f[d].has(v) || f.agent.has(a.id));
-  e.title = a.kind === "user" ? "show what waits on " + short(a.id) : "show " + short(a.id) + "'s items";
-  // The click goes on to the board, which closes the panel: its item may be filtered away.
-  e.onclick = () => toggleFilter(d, v);
+  e.dataset.id = a.id;
+  e.classList.toggle("sel", focusOf() === a.id);
+  e.title = a.kind === "user" ? "list what waits on " + short(a.id) : "list " + short(a.id) + "'s items";
+  const focus = () => setHashes({ actor: focusOf() === a.id ? [] : [a.id], sel: [] });
+  e.onclick = ev => { ev.stopPropagation(); focus(); };
   e.tabIndex = 0; e.setAttribute("role", "button");
-  e.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); toggleFilter(d, v); } };
+  e.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); focus(); } };
   return e;
 }
 function paint(snap, G) {
@@ -664,7 +761,7 @@ function paint(snap, G) {
   const L = layout(snap, G);
   for (const a of snap.agents) if (depotRow[a.id] != null) depotEl(a, G);
   for (const h of Object.values(L.heads)) { const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`; e.style.opacity = ""; }
-  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c)); put(e, b.x, b.y, 8, 44); e.style.opacity = ""; }
+  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c)); put(e, b.x, b.y, 8, BAR); e.style.opacity = ""; }
   for (const m of L.more) { const d = make("div", "more", `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
   for (const [id, p] of Object.entries(L.cars)) { const e = carEl(L.items[id]); put(e, p.x, p.y, CW, CH); e.style.opacity = 1; pos[id] = p; }
   summary(snap);
@@ -728,7 +825,7 @@ async function token(s, L, G) {
   stage.appendChild(e);
   const w = e.offsetWidth, ht = e.offsetHeight, r = depotRow[s.by];
   const pts = r != null
-    ? [{ x: G.DEPOT + 130, y: G.row(r) }, { x: G.EAST, y: G.row(r) }, { x: G.EAST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }]
+    ? [{ x: G.DEPOT + AW, y: G.row(r) }, { x: G.EAST, y: G.row(r) }, { x: G.EAST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }]
     : [{ x: G.WEST, y: G.ROAD }, { x: h.x, y: G.ROAD }, { x: h.x, y: TOP - 30 }];
   put(e, pts[0].x, pts[0].y, w, ht);
   await along(e, pts, w, ht);
@@ -748,15 +845,17 @@ async function transition(prev, next) {
   const rowsBefore = JSON.stringify(depotRow);
   const nd = placeDepots([prev, next], chained);
   const raw = prev; prev = view(prev); next = view(next);
-  const need = { cols: Math.max(prev.columns.length, next.columns.length), rows: Math.max(rowsOf(prev), rowsOf(next)), nd };
+  const need = { cols: Math.max(prev.columns.length, next.columns.length), rows: Math.max(rowsOf(prev), rowsOf(next)), nd,
+    top: Math.max(headroom(prev), headroom(next)) };
   // Columns and lanes only grow while chained, so the drawing does not jump
   // each time a fact settles; a redraw (reload, replay) starts it afresh.
-  if (chained) for (const k of ["cols", "rows"]) need[k] = Math.max(need[k], drawn.dims[k]);
+  // The header too: it grows for a longer label but never shrinks mid-session.
+  if (chained) for (const k of ["cols", "rows", "top"]) need[k] = Math.max(need[k], drawn.dims[k]);
   let G, P;
   if (chained && JSON.stringify(need) === JSON.stringify(drawn.dims) && sameRows(rowsBefore)) {
     G = drawn.G; P = layout(prev, G);
   } else {
-    G = geom(need.cols, need.rows, need.nd);
+    G = geom(need.cols, need.rows, need.nd, need.top);
     drawGround(G);
     P = paint(prev, G);
     // A new ground wipes the band labels; put them back with the cards, or
@@ -779,7 +878,7 @@ async function transition(prev, next) {
     if (!P.heads[f]) requestAnimationFrame(() => e.style.opacity = "");
   }
   for (const [k, b] of Object.entries(N.bars)) {
-    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c)); if (P.bars[k]) e.style.transition = glide; e.classList.remove("open"); put(e, b.x, b.y, 8, 44);
+    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c)); if (P.bars[k]) e.style.transition = glide; e.classList.remove("open"); put(e, b.x, b.y, 8, BAR);
     requestAnimationFrame(() => e.style.opacity = "");
   }
   // 3. Items drive to where the new snapshot puts them; finished ones leave along the top.
@@ -929,6 +1028,10 @@ function renderControls(raw) {
     grp.value = bandOf(); grp.onchange = () => { lastBand = grp.value; setHashes({ band: [grp.value], bfold: st === "folded" ? ["*"] : [] }); grp.blur(); };
     box.appendChild(grp);
   }
+  seg("rows", [["normal", !compact(), () => setHash("dense", []), "two-line cards (d toggles)"],
+               ["compact", compact(), () => setHash("dense", ["1"]), "one-line cards, tighter rows (d toggles)"]]);
+  seg("cols", [["normal", !narrow(), () => setHash("narrow", []), "full-width cards and columns (D toggles)"],
+               ["compact", narrow(), () => setHash("narrow", ["1"]), "narrower cards, columns and actors (D toggles)"]]);
   box.appendChild(make("span", "sep"));
 
   const pick = make("select"); pick.title = "lane order (s cycles, S reverses)";
@@ -1028,11 +1131,14 @@ document.addEventListener("keydown", ev => {
     s: () => { const ks = Object.keys(SORTS), n = ks[(ks.indexOf(sortOf()) + 1) % ks.length]; setHash("sort", n === "busiest" ? [] : [n]); },
     S: () => setHash("rev", reversed() ? [] : ["1"]),
     n: () => step(1), p: () => step(-1),
+    d: () => setHash("dense", compact() ? [] : ["1"]),
+    D: () => setHash("narrow", narrow() ? [] : ["1"]),
     // Innermost first: the search box, then the key card, then the panel.
     Escape: () => {
       if (finder.isOpen()) finder.close();
       else if (!document.getElementById("keys").hidden) keyCard(false);
       else if (hashList("sel").length) setHash("sel", []);
+      else if (focusOf()) setHash("actor", []);
     },
   };
   keys.x = keys.Escape;
@@ -1047,14 +1153,17 @@ document.addEventListener("keydown", ev => {
 
 const fmtTime = t => String(t || "").replace("T", " ").replace(/\.\d+Z$/, "Z").replace(/Z$/, " UTC");
 function renderPanel(raw) {
-  const panel = document.getElementById("panel"), id = hashList("sel")[0];
+  const panel = document.getElementById("panel"), id = hashList("sel")[0], actor = focusOf();
   for (const e of stage.querySelectorAll(".car.sel")) e.classList.remove("sel");
+  applyFocus(raw);
+  if (!id && actor && raw) { actorPanel(raw, actor, panel); return; }
   if (!id || !raw) { panel.hidden = true; return; }
   el["car\u0000" + id]?.classList.add("sel");
   const it = [...itemsOf(raw), ...raw.done].find(i => i.id === id);
   panel.replaceChildren(); panel.hidden = false;
   if (it) panel.style.setProperty("--c", hueOf((it.lease && it.lease.holder) || it.owner)); else panel.style.removeProperty("--c");
   const x = make("button", "x", "×"); x.title = "close (Esc)"; x.onclick = () => setHash("sel", []); panel.appendChild(x);
+  if (actor) { const back = make("button", "back", "← " + short(actor)); back.title = "back to the list (Esc)"; back.onclick = () => setHash("sel", []); panel.appendChild(back); }
   if (!it) { panel.append(make("h2", "", "Not on the board any more"), make("div", "id", id)); return; }
   panel.append(make("h2", "", it.title));
   const st = make("div"); st.append(make("span", "state", it.state)); panel.append(st, make("div", "id", it.id));
@@ -1089,15 +1198,49 @@ function renderPanel(raw) {
   }
   if (panelHook) panelHook(it, panel);
 }
+const ago = t => { const m = (boardNow() - parseTime(t)) / 60000; return m < 60 ? Math.max(1, Math.round(m)) + "m" : m < 2880 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d"; };
+function actorPanel(raw, id, panel) {
+  const items = actorItems(raw, id), person = id.startsWith("user:");
+  panel.replaceChildren(); panel.hidden = false;
+  // The sidebar's edge is the actor's colour, as in the item view.
+  panel.style.setProperty("--c", hueOf(id));
+  const x = make("button", "x", "×"); x.title = "close (Esc)"; x.onclick = () => setHash("actor", []); panel.appendChild(x);
+  panel.append(make("h2", "", short(id)), make("div", "id", person ? `${items.length} waiting on ${short(id)}` : `${items.length} items`));
+  const order = { waiting: 0, ready: 1, doing: 2 };
+  items.sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || parseTime(a.at) - parseTime(b.at));
+  for (const it of items) {
+    // The sidebar's edge says whose list it is; each card is tinted with its
+    // agent's colour, and a dot of that colour leads its title.
+    const r = make("div", "item");
+    r.style.setProperty("--c", hueOf(who(it) || it.owner));
+    const t = make("div", "t"); t.append(make("span", "dot"), it.title); r.append(t);
+    const m = make("div", "m", [it.id.slice(0, 7), it.state, person ? short(who(it) || it.owner) : it.ns, ago(it.at) + " ago"].filter(Boolean).join(" · "));
+    r.append(m);
+    const open = (it.waits || []).filter(w => !w.met && !w.declined);
+    const mineW = person ? open.filter(w => w.fact.startsWith(id + ":")) : open;
+    // Marked up like the item view's waits, so live.js can hang an answer box on each.
+    for (const w of mineW) {
+      const q = make("div", "w q"); q.dataset.fact = w.fact; q.dataset.open = "1";
+      q.append(make("code", "", w.fact));
+      if (w.ask) q.appendChild(make("div", "ask", w.ask));
+      r.appendChild(q);
+    }
+    r.onclick = ev => { if (!ev.target.closest(".answer")) setHash("sel", [it.id]); };
+    panel.appendChild(r);
+  }
+  if (!items.length) panel.appendChild(make("div", "m", person ? "Nothing waits on them." : "No items on the board."));
+  if (panelHook) panelHook({ waits: items.flatMap(i => i.waits || []) }, panel);
+}
 // live.js may hang extra controls on the panel; a page written to a file has none.
 let panelHook = null;
 function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); drawBands(); } }
 
 function show(snap) {
+  setDensity();
   // Depots first: the "by agent" lane order, inside view(), ranks by them.
   const raw = snap, nd = placeDepots([snap]); snap = view(snap);
-  const dims = { cols: snap.columns.length, rows: rowsOf(snap), nd };
-  const G = geom(dims.cols, dims.rows, dims.nd);
+  const dims = { cols: snap.columns.length, rows: rowsOf(snap), nd, top: headroom(snap) };
+  const G = geom(dims.cols, dims.rows, dims.nd, dims.top);
   drawGround(G);
   paint(snap, G);
   drawn = { snap: raw, G, dims };
@@ -1137,7 +1280,7 @@ if (!DATA) {
   });
   // `wv board --serve` adds live.js, which feeds new snapshots through this.
   // Groups and filters redraw the board; selecting an item only opens the panel.
-  const viewKey = () => ["open", "sort", "rev", "band", "bfold", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
+  const viewKey = () => ["open", "sort", "rev", "band", "bfold", "dense", "narrow", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
   let lastView = viewKey();
   window.addEventListener("hashchange", () => {
     const k = viewKey();
