@@ -523,6 +523,8 @@ function drawGround(G) {
   // Zone names sit just above the lanes; the slanted fact names own the space higher up.
   const label = (x, t) => { const d = zoneLbl[t] = make("div", "colh", t); d.style.left = x + "px"; d.style.top = TOP - 44 + "px"; stage.appendChild(d); };
   label(G.WEST + 6, "waiting"); label(G.READY - CW / 2, "ready"); label(G.BAY - CW / 2, "doing");
+  // Actors, not agents: a person who holds work parks here too.
+  label(G.DEPOT, "actors");
   const note = (x, y, t) => { const d = make("div", "note", t); d.style.left = x + "px"; d.style.top = y + "px"; stage.appendChild(d); };
   note(G.WEST + 14, G.ROAD - 30, "new items and settled facts come back this way");
   note(G.W - 60, G.EXIT - 28, "done →");
@@ -830,6 +832,7 @@ function summary(s) {
   add(s.columns.filter(c => people.some(p => (c.group ? c.fact + ":" : c.fact).startsWith(p))).reduce((k, c) => k + n(c), 0), "facts waiting on people", "you");
   const count = { waiting: s.lanes.reduce((n, l) => n + (l.folded ?? l.items.length), 0), ready: s.ready.length, doing: s.doing.reduce((n, d) => n + d.items.length, 0) };
   for (const [z, k] of Object.entries(count)) { add(k, z); if (zoneLbl[z]) zoneLbl[z].textContent = `${z} · ${k}`; }
+  if (zoneLbl.actors) zoneLbl.actors.textContent = `actors · ${s.agents.filter(a => depotRow[a.id] != null).length}`;
   add(s.columns.reduce((k, c) => k + (c.group ? c.bad : c.orphan || c.dead ? 1 : 0), 0), "nobody can make true", "bad");
 }
 

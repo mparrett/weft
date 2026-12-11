@@ -107,7 +107,7 @@ own and appear in no weft log.
   agents) wait on what; a click on a band's label folds or opens it. Ready
   and doing are not banded. Lane order: busiest (the default, the server's order), oldest
   waiting, unblocks most (the items whose whole wait set this lane's facts
-  cover), by agent (each lane's set of agents, in depot order) or by fact
+  cover), by agent (each lane's set of agents, in the order of the actors column) or by fact
   (each lane's columns, left to right, so lanes sharing a fact sit
   together); any of them reversed. Cards take the colour of their agent:
   ten hues, then a partner shade of each (paler on a dark page, deeper on a
