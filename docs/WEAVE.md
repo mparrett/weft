@@ -96,7 +96,9 @@ own and appear in no weft log.
   per filter kind, which is the search limited to that kind, then the search,
   then the filters that are on, as pills), how to fold it (`facts`:
   folded / open; `bands`: off / open / folded, and what bands group by), and
-  the lane order. A fold control lights the state only when the whole board
+  the lane order, then the density (`rows`, `cols`: normal / compact; compact
+  rows are one-line cards and thinner lanes, compact columns narrower cards,
+  columns and actors). A fold control lights the state only when the whole board
   is in it; a mix lights neither.
   Bands group lanes by repo or by agent. A lane is first split by the
   band's value, so each lane is in exactly one band (a wait set shared by
@@ -113,13 +115,24 @@ own and appear in no weft log.
   ten hues, then a partner shade of each (paler on a dark page, deeper on a
   light one), so twenty agents before a colour repeats; a person's colour
   and "nobody"'s grey are not among them.
-  A click on an actor filters the board to it: an agent to its own items, a
-  person to what waits on them; a second click clears it.
-  Open groups, filters, bands, the lane order and the selected item live in
+  The actors column lists people first, then agents; an agent's colour comes
+  from its place among the agents, so the people above it do not change it.
+  A click on an actor focuses it: the board dims every card that is not its,
+  and the panel lists its items (an agent's own; for a person, the ones that
+  wait on them), each with its open questions. Served with `--answer`, each
+  of the viewer's own questions has an answer box in the list, and answering
+  one moves to the next. A second click, or Esc, ends the focus.
+  Column labels slant above the zone names; a pull request's name breaks
+  before its number onto a second line, and a group's count goes under its
+  name, except with compact columns, which have room for one line. The space
+  above is sized to the longest label, and while the board is live it only
+  grows, so nothing jumps; a reload fits it again.
+  Open groups, filters, bands, the focused actor, density, the lane order and
+  the selected item live in
   the URL fragment. Keys: `/` searches the filter values (each word typed must
   appear in a value or its kind; Enter toggles and keeps the search open),
   `f` / `o` fold or open every fact group and band, `b` steps bands
-  through off, open and folded, `c` clears filters, `s` / `S` step
+  through off, open and folded, `d` / `D` toggle compact rows / columns, `c` clears filters, `s` / `S` step
   through the lane orders / reverse, `n` / `p` (or `→` / `←`) open the
   next / previous card in the board's own order, as filtered and sorted
   (waiting lanes top to bottom, then ready, then doing), `r` replays the
