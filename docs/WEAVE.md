@@ -136,7 +136,8 @@ own and appear in no weft log.
   through the lane orders / reverse, `n` / `p` (or `→` / `←`) open the
   next / previous card in the board's own order, as filtered and sorted
   (waiting lanes top to bottom, then ready, then doing), `r` replays the
-  last change, `Esc` (or `x`)
+  last change (kept across reloads of the tab
+  while the board has not moved since), `Esc` (or `x`)
   closes the search, the key card, then the panel, and `?` shows the keys.
   Keys are ignored while typing in a field.
   Read-only, except that a board served with `--answer` lets the person it

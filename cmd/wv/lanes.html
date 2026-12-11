@@ -1266,6 +1266,11 @@ if (!DATA) {
   const enqueue = job => (queue = queue.then(async () => { btn.disabled = true; try { await job(); } finally { btn.disabled = false; } })
     .catch(err => console.error("weave lanes:", err)));
   btn.onclick = () => last && enqueue(() => transition(last.from, last.to));
+  // The last change also goes in this tab's sessionStorage, so a reload, or
+  // two, keeps the replay while the board has not moved since.
+  const LAST = KEY + ":last";
+  // A save that fails drops the old entry too: it would stand in for a change it is not.
+  const keepLast = () => { try { sessionStorage.setItem(LAST, JSON.stringify(last)); } catch (_) { try { sessionStorage.removeItem(LAST); } catch (_) { /* private: replay just lasts the page */ } } };
   // A renewal or an agent's "last seen" changes the snapshot with nothing
   // moving; replay remembers only a change where something did.
   const moved = (a, b) => {
@@ -1276,7 +1281,7 @@ if (!DATA) {
   const advance = next => enqueue(async () => {
     if (next.version !== shown.version) { location.reload(); return; }
     // Replay always ends on the newest snapshot, even when this one moved nothing.
-    if (moved(shown, next)) { last = { from: shown, to: next }; btn.hidden = false; } else if (last) last.to = next;
+    if (moved(shown, next)) { last = { from: shown, to: next }; btn.hidden = false; keepLast(); } else if (last) last.to = next;
     const from = shown; shown = next;
     // If the animation fails, draw the new snapshot plainly rather than stay on the old one.
     try { await transition(from, next); } catch (err) { console.error("weave lanes:", err); show(next); }
@@ -1301,12 +1306,17 @@ if (!DATA) {
   try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { prev = null; }
   const older = prev && prev.version === DATA.version && prev.at < DATA.at ? prev : null;
   if (older) {
-    if (moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; }
+    if (moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; keepLast(); }
     // view() is what finds the foldable groups; run it now so "fold all" is in
     // the bar from the first frame, not added once the animation ends.
     view(DATA); renderControls(DATA);
     enqueue(async () => { await transition(older, DATA); refreshUi(); });
   } else { show(DATA); refreshUi(); }
+  if (!last) {
+    let kept = null;
+    try { kept = JSON.parse(sessionStorage.getItem(LAST) || "null"); } catch (_) { kept = null; }
+    if (kept && kept.to && kept.to.version === DATA.version && !moved(kept.to, DATA)) { last = { from: kept.from, to: DATA }; btn.hidden = false; }
+  }
   // Opening an older copy must not replace the newer snapshot already stored.
   if (!prev || prev.at <= DATA.at) {
     try { localStorage.setItem(KEY, JSON.stringify(DATA)); } catch (_) { /* private browsing or full: the page still draws */ }
