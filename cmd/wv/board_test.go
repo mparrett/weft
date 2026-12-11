@@ -353,8 +353,10 @@ func TestBoardTemplates(t *testing.T) {
 		if n := strings.Count(tmpl, boardMarker); n != 1 {
 			t.Errorf("%s has %d markers, want 1", name, n)
 		}
+		// The inline favicon's SVG namespace is a name, not an address: nothing loads it.
+		scan := strings.ReplaceAll(tmpl, "xmlns='http://www.w3.org/2000/svg'", "")
 		for _, banned := range []string{"http://", "https://", "fetch(", "XMLHttpRequest", "WebSocket", "<form", "src=", "innerHTML", "insertAdjacentHTML", "document.write"} {
-			if strings.Contains(tmpl, banned) {
+			if strings.Contains(scan, banned) {
 				t.Errorf("%s contains %q; the page must be self-contained, read-only, and put snapshot text in as text", name, banned)
 			}
 		}
