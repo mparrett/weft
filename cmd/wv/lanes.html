@@ -79,6 +79,8 @@
   .depot .n { font-size:13px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .depot .s { font-size:11px; color:var(--muted); }
   .depot.quiet { opacity:.5; }
+  .depot { cursor:pointer; }  .depot:hover { filter:brightness(1.15); }
+  .depot.sel, .depot:focus-visible { outline:2px solid var(--c); outline-offset:2px; opacity:1; }
   .token { position:absolute; left:0; top:0; z-index:5; padding:1px 8px; border-radius:9px; background:var(--ok); color:var(--panel);
            font:600 11.5px ui-monospace, Menlo, monospace; white-space:nowrap; }
   .token.relayed { background:var(--user); }
@@ -176,7 +178,7 @@
   <span><i class="bad"></i>nobody can make it true</span>
   <span><i class="ok"></i>just settled</span>
   <span><b></b>card colour: the agent that owns it</span>
-  <span>click a bold column to open its group, a card for its details · <kbd>?</kbd> for keys</span>
+  <span>click a bold column to open its group, a card for its details, an actor for its items · <kbd>?</kbd> for keys</span>
 </div>
 <aside id="panel" hidden></aside>
 <div id="finder" hidden>
@@ -632,6 +634,9 @@ function barEl(key, fact, color) {
   e.dataset.fact = fact; e.style.setProperty("--fc", color);
   return e;
 }
+// A click on an actor filters the board to it. For an agent that is its own
+// items; for a person, what waits on them, which is the question a person asks.
+const actorFilter = a => a.kind === "user" ? ["on", a.id] : ["agent", a.id];
 function depotEl(a, G) {
   let e = el["depot\u0000" + a.id];
   if (!e) { e = el["depot\u0000" + a.id] = make("div", "depot"); e.append(make("div", "n"), make("div", "s")); stage.appendChild(e); }
@@ -644,6 +649,14 @@ function depotEl(a, G) {
   const kind = a.kind === "user" ? "person" : a.kind === "agent" && harness ? harness + " agent" : "agent";
   e.querySelector(".s").textContent = a.kind !== "user" && !a.live ? kind + " · quiet" : kind;
   e.classList.toggle("quiet", a.kind === "agent" && !a.live);
+  // A person can also hold work, so either filter on them outlines their box.
+  const [d, v] = actorFilter(a), f = filters();
+  e.classList.toggle("sel", f[d].has(v) || f.agent.has(a.id));
+  e.title = a.kind === "user" ? "show what waits on " + short(a.id) : "show " + short(a.id) + "'s items";
+  // The click goes on to the board, which closes the panel: its item may be filtered away.
+  e.onclick = () => toggleFilter(d, v);
+  e.tabIndex = 0; e.setAttribute("role", "button");
+  e.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); toggleFilter(d, v); } };
   return e;
 }
 function paint(snap, G) {
