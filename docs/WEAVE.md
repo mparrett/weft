@@ -92,9 +92,20 @@ own and appear in no weft log.
   into one column per group once a group has two or more; a click opens it.
   Filters (repo, agent, workstream, what an item waits on) pick items, and the
   columns follow from what is left; a click on an item opens its details. The
-  controls are one row of fixed height: a menu per filter kind (the search,
-  limited to that kind), the lane order, and the filters that are on, as
-  pills. Lane order: busiest (the default, the server's order), oldest
+  controls are one row of fixed height, in three groups: what to show (a menu
+  per filter kind, which is the search limited to that kind, then the search,
+  then the filters that are on, as pills), how to fold it (`facts`:
+  folded / open; `bands`: off / open / folded, and what bands group by), and
+  the lane order. A fold control lights the state only when the whole board
+  is in it; a mix lights neither.
+  Bands group lanes by repo or by agent. A lane is first split by the
+  band's value, so each lane is in exactly one band (a wait set shared by
+  two repos is drawn once in each); bands run busiest first, the lane order
+  applies inside each, and a rule and a label mark where each starts. A
+  folded band is one row with no cards and a bar under every column any of
+  its lanes waits on, so a board of folded bands shows which repos (or
+  agents) wait on what; a click on a band's label folds or opens it. Ready
+  and doing are not banded. Lane order: busiest (the default, the server's order), oldest
   waiting, unblocks most (the items whose whole wait set this lane's facts
   cover), by agent (each lane's set of agents, in depot order) or by fact
   (each lane's columns, left to right, so lanes sharing a fact sit
@@ -102,10 +113,11 @@ own and appear in no weft log.
   ten hues, then a partner shade of each (paler on a dark page, deeper on a
   light one), so twenty agents before a colour repeats; a person's colour
   and "nobody"'s grey are not among them.
-  Open groups, filters, the lane order and the selected item live in the URL
-  fragment. Keys: `/` searches the filter values (each word typed must
+  Open groups, filters, bands, the lane order and the selected item live in
+  the URL fragment. Keys: `/` searches the filter values (each word typed must
   appear in a value or its kind; Enter toggles and keeps the search open),
-  `f` / `o` fold or open every group, `c` clears filters, `s` / `S` step
+  `f` / `o` fold or open every fact group and band, `b` steps bands
+  through off, open and folded, `c` clears filters, `s` / `S` step
   through the lane orders / reverse, `n` / `p` (or `→` / `←`) open the
   next / previous card in the board's own order, as filtered and sorted
   (waiting lanes top to bottom, then ready, then doing), `r` replays the
