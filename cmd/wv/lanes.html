@@ -329,9 +329,12 @@ function view(snap) {
 // Grouping lanes into bands, top to bottom: busiest band first, the lane
 // order chosen applies inside each. A folded band is one lane with no cards
 // and a bar wherever any of its lanes had one, so it still shows what holds it.
+// A missing value bands as "-", never "": the URL fragment drops empty
+// values, so a band keyed "" could never be folded on its own.
+const NONE = "-";
 const BANDS = {
-  repo: { label: "repo", of: it => it.ns || "", show: v => v || "(no repo)" },
-  agent: { label: "agent", of: it => who(it), show: v => v ? short(v) : "(nobody)" },
+  repo: { label: "repo", of: it => it.ns || NONE, show: v => v === NONE ? "(no repo)" : v },
+  agent: { label: "agent", of: it => who(it) || NONE, show: v => v === NONE ? "(nobody)" : short(v) },
 };
 const bandOf = () => { const k = hashList("band")[0]; return BANDS[k] ? k : null; };
 const foldedBands = () => new Set(hashList("bfold"));
@@ -354,7 +357,7 @@ function banded(lanes, cols) {
     if (all || fold.has(band)) {
       out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length,
         waits: [...new Set(ls.flatMap(l => l.waits))], raw: [...new Set(ls.flatMap(l => l.raw || l.waits))] });
-    } else out.push(...sortLanes(ls, cols));
+    } else out.push(...sortLanes(ls, cols, lanes));
   }
   return out;
 }
@@ -408,7 +411,9 @@ const SORTS = {
 const who = it => (it.lease && it.lease.holder) || it.owner || "";
 const sortOf = () => { const k = hashList("sort")[0]; return SORTS[k] ? k : "busiest"; };
 const reversed = () => hashList("rev")[0] === "1";
-function sortLanes(lanes, cols) {
+// `pool` is every lane on the board: inside a band, "unblocks most" still
+// counts the items a lane would free anywhere, not only in its own band.
+function sortLanes(lanes, cols, pool = lanes) {
   const k = sortOf(), out = [...lanes];
   const cmp = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? -1) - (b[i] ?? -1); if (d) return d; } return 0; };
   if (k === "oldest") {
@@ -417,7 +422,7 @@ function sortLanes(lanes, cols) {
   } else if (k === "unblocks") {
     // An item moves once every fact it waits on is true, so a lane frees the
     // items whose whole wait set is inside its own, itself included.
-    const frees = l => { const s = new Set(l.raw); return lanes.reduce((n, m) => n + (m.raw.every(f => s.has(f)) ? m.items.length : 0), 0); };
+    const frees = l => { const s = new Set(l.raw); return pool.reduce((n, m) => n + (m.raw.every(f => s.has(f)) ? m.items.length : 0), 0); };
     const n = new Map(lanes.map(l => [l, frees(l)]));
     for (const l of lanes) l.frees = n.get(l);
     out.sort((a, b) => n.get(b) - n.get(a));
