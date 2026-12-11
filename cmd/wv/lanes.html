@@ -1269,7 +1269,8 @@ if (!DATA) {
   // The last change also goes in this tab's sessionStorage, so a reload, or
   // two, keeps the replay while the board has not moved since.
   const LAST = KEY + ":last";
-  const keepLast = () => { try { sessionStorage.setItem(LAST, JSON.stringify(last)); } catch (_) { /* full or private: replay just lasts the page */ } };
+  // A save that fails drops the old entry too: it would stand in for a change it is not.
+  const keepLast = () => { try { sessionStorage.setItem(LAST, JSON.stringify(last)); } catch (_) { try { sessionStorage.removeItem(LAST); } catch (_) { /* private: replay just lasts the page */ } } };
   // A renewal or an agent's "last seen" changes the snapshot with nothing
   // moving; replay remembers only a change where something did.
   const moved = (a, b) => {
