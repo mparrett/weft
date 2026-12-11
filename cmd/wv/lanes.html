@@ -669,7 +669,7 @@ async function transition(prev, next) {
   // The cards that changed (left, arrived, changed state) go first; the ones
   // that only close up the gap behind them follow a beat later, so the eye can
   // follow the change before the rest of the board shifts.
-  const moves = [], settle = [], doneIds = new Set(next.done.map(i => i.id));
+  const moves = [], settle = [], landing = [], doneIds = new Set(next.done.map(i => i.id));
   let changed = false;
   for (const id of new Set([...Object.keys(P.cars), ...Object.keys(N.cars)])) {
     const from = pos[id], to = N.cars[id], it = N.items[id] || P.items[id];
@@ -683,12 +683,20 @@ async function transition(prev, next) {
     if (from && Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1) continue;
     const r = route(G, from, to, it), start = r.start || from;
     const go = () => { put(e, start.x, start.y, CW, CH); return along(e, [start, ...r.pts], CW, CH, false, !from); };
-    if (from && P.items[id] && N.items[id] && P.items[id].state === N.items[id].state) settle.push(go);
-    else { changed = true; moves.push(go()); }
+    // Only closing a gap: same state, same holder, and straight up or down in
+    // its own column. A card that follows its column, or changes hands, moves
+    // with the change rather than after it.
+    const a = P.items[id], b = N.items[id], holder = i => (i.lease && i.lease.holder) || "";
+    if (from && a && b && a.state === b.state && holder(a) === holder(b) && Math.abs(from.x - to.x) < 1) settle.push({ go, from });
+    else { changed = true; moves.push(go()); landing.push(to); }
   }
   if (settle.length) {
-    if (changed) await sleep(SETTLE_DELAY);
-    for (const go of settle) moves.push(go());
+    // A card that a changed card is about to land on gets out of the way now.
+    const landedOn = f => landing.some(t => Math.abs(t.x - f.x) < CW && Math.abs(t.y - f.y) < CH);
+    for (const c of settle.filter(c => landedOn(c.from))) moves.push(c.go());
+    const later = settle.filter(c => !landedOn(c.from));
+    if (later.length && changed) await sleep(SETTLE_DELAY);
+    for (const c of later) moves.push(c.go());
   }
   // 4. Columns and bars nothing waits on any more fade once the cars are clear.
   await sleep(650);
