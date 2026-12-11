@@ -736,12 +736,12 @@ async function transition(prev, next) {
     G = geom(need.cols, need.rows, need.nd);
     drawGround(G);
     P = paint(prev, G);
+    // A new ground wipes the band labels; put them back with the cards, or
+    // they blink out on every replay.
+    drawBands(raw, G);
     await sleep(500);
   }
   drawn = { snap: raw, G, dims: need };
-  // A new ground wipes the band labels; put them back rather than leave the
-  // bands unlabelled for the whole move.
-  drawBands();
   // From here the board shows the newer time; leases on screen tick toward it.
   setClock(next);
   const N = layout(next, G);
