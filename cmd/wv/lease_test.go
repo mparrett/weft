@@ -512,8 +512,9 @@ func TestUnownedItemWakesToReadyForWhoeverTakesIt(t *testing.T) {
 		t.Fatalf("after the build: %s, want ready", s)
 	}
 	r.as("claude:operator")
-	if out := r.ok("mine"); strings.Contains(out, follow) {
-		t.Fatalf("an unowned item is in its registrant's mine:\n%s", out)
+	// Its registrant sees it, but as queued, not as its own work.
+	if out := r.ok("mine"); !strings.Contains(out, "queued by you") || strings.Index(out, follow) < strings.Index(out, "queued by you") {
+		t.Fatalf("mine should list the item only under queued:\n%s", out)
 	}
 	r.as("claude:builder")
 	r.ok("next")
@@ -545,4 +546,42 @@ func TestUnownedItemWaitsAreTheRegistrants(t *testing.T) {
 	}
 	r.as("claude:operator")
 	r.ok("unwait", id, "thing:built")
+}
+
+// A session that clears its context and adopts its old self keeps the waits
+// of what it queued unowned, and sees them in mine.
+func TestAdoptCarriesQueuedUnownedItems(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:old")
+	id := r.id("Follow up", "--wait", "thing:built", "--unowned")
+	r.as("claude:new")
+	if out := r.ok("adopt", "claude:old"); !strings.Contains(out, id) {
+		t.Fatalf("adopt did not list the queued item:\n%s", out)
+	}
+	if out := r.ok("mine"); !strings.Contains(out, "queued by you") || !strings.Contains(out, id) {
+		t.Fatalf("mine does not list the queued item:\n%s", out)
+	}
+	r.as("claude:old")
+	if code, _, _ := r.run("unwait", id, "thing:built"); code != exitRejected {
+		t.Fatalf("the adopted session still dropped the wait: exit %d", code)
+	}
+	// Adopted back: the original session speaks for it again.
+	r.ok("adopt", "claude:new")
+	r.as("claude:new")
+	if code, _, _ := r.run("unwait", id, "thing:built"); code != exitRejected {
+		t.Fatalf("a session adopted back still dropped the wait: exit %d", code)
+	}
+	r.as("claude:old")
+	r.ok("unwait", id, "thing:built")
+}
+
+func TestShowClosedUnownedItemSaysNone(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("x", "--wait", "thing:built", "--unowned")
+	r.ok("cancel", id)
+	if out := r.ok("show", id); strings.Contains(out, "whoever takes it") {
+		t.Fatalf("a cancelled item still offers itself to be taken:\n%s", out)
+	}
 }

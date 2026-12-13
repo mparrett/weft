@@ -157,6 +157,9 @@ func cmdMine(e *env, args []string) int {
 		// is always the caller's.
 		groups[state] = append(groups[state], it)
 	}
+	// Items queued for whoever takes them are nobody's yet, but their waits
+	// are the caller's to drop, so they are listed apart.
+	queued := st.QueuedBy(by)
 	if *asJSON {
 		out := map[string][]itemJSON{}
 		for _, state := range []string{weave.StateDoing, weave.StateReady, weave.StateWaiting} {
@@ -164,6 +167,10 @@ func cmdMine(e *env, args []string) int {
 			for _, it := range groups[state] {
 				out[state] = append(out[state], toJSON(st, it, now))
 			}
+		}
+		out["queued"] = []itemJSON{}
+		for _, it := range queued {
+			out["queued"] = append(out["queued"], toJSON(st, it, now))
 		}
 		printJSON(e, out)
 		return exitOK
@@ -186,6 +193,12 @@ func cmdMine(e *env, args []string) int {
 				}
 				fmt.Fprintf(e.stdout, "    %s  can be made true by %s\n", cFact(w.Fact), who)
 			}
+		}
+	}
+	if len(queued) > 0 {
+		fmt.Fprintln(e.stdout, "queued by you, for whoever takes them:")
+		for _, it := range queued {
+			fmt.Fprintln(e.stdout, itemLine(st, it, width, now))
 		}
 	}
 	return exitOK

@@ -540,7 +540,7 @@ func cmdUnwait(e *env, args []string) int {
 		// The owner decides what its item waits on; a person may, as the
 		// operator. Anyone else dropping a wait would be unblocking work
 		// that is not theirs. An unowned item's waits are its registrant's.
-		if decider := cmp.Or(it.Owner, it.By); by != decider && !weave.IsUser(by) {
+		if decider := cmp.Or(it.Owner, st.Queuer(it)); by != decider && !weave.IsUser(by) {
 			return nil, reject("item %s is %s's; only its owner or a person may drop one of its waits, and you are %s", it.ID[:8], decider, by)
 		}
 		absent = true

@@ -161,13 +161,15 @@ type State struct {
 	seen     map[string][]time.Time
 	renewals map[string][]renewal
 	owned    map[string][]string
+	// heir maps an adopted session to the one that adopted it (D7).
+	heir map[string]string
 }
 
 // New returns an empty state.
 func New() *State {
 	return &State{
 		Items: map[string]*Item{}, Facts: map[string]*Fact{}, Observed: map[string]*Observation{}, Declined: map[string]*Decline{},
-		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{},
+		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{}, heir: map[string]string{},
 	}
 }
 
