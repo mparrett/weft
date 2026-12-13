@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"strings"
@@ -59,6 +60,7 @@ func cmdRegister(e *env, args []string) int {
 	nsFlag := fs.String("ns", "", "the `repo` this item belongs to (default: resolved from the directory)")
 	workstream := fs.String("workstream", "", "the `workstream` this item belongs to (default: $WEAVE_WORKSTREAM)")
 	take := fs.Bool("take", false, "start doing the item now")
+	unowned := fs.Bool("unowned", false, "register the item with no owner: when its waits land it goes to ready, for whoever takes it")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	if code, ok := parseFlags(e, fs, args); !ok {
 		return code
@@ -69,8 +71,14 @@ func cmdRegister(e *env, args []string) int {
 		fmt.Fprintln(e.stderr, "wv register: --take cannot be combined with --wait, --triage or --for")
 		return exitUsage
 	}
+	if *unowned && (*take || strings.TrimSpace(*forWho) != "") {
+		// An unowned item is for whoever takes it later: taking it now, or
+		// naming its owner, contradicts that.
+		fmt.Fprintln(e.stderr, "wv register: --unowned cannot be combined with --take or --for")
+		return exitUsage
+	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
-		fmt.Fprintln(e.stderr, `usage: wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent] [--triage]`)
+		fmt.Fprintln(e.stderr, `usage: wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent | --unowned] [--triage]`)
 		return exitUsage
 	}
 	title := strings.TrimSpace(fs.Arg(0))
@@ -124,7 +132,9 @@ func cmdRegister(e *env, args []string) int {
 		if st, err = e.foldState(fold); err != nil {
 			return nil, err
 		}
-		if owner, err = resolveOwner(st, forArg, by); err != nil {
+		if *unowned {
+			owner = ""
+		} else if owner, err = resolveOwner(st, forArg, by); err != nil {
 			return nil, err
 		}
 		// An item's id is the hash of its item.add, and nothing in that event
@@ -529,9 +539,9 @@ func cmdUnwait(e *env, args []string) int {
 		}
 		// The owner decides what its item waits on; a person may, as the
 		// operator. Anyone else dropping a wait would be unblocking work
-		// that is not theirs.
-		if by != it.Owner && !weave.IsUser(by) {
-			return nil, reject("item %s is %s's; only its owner or a person may drop one of its waits, and you are %s", it.ID[:8], it.Owner, by)
+		// that is not theirs. An unowned item's waits are its registrant's.
+		if decider := cmp.Or(it.Owner, it.By); by != decider && !weave.IsUser(by) {
+			return nil, reject("item %s is %s's; only its owner or a person may drop one of its waits, and you are %s", it.ID[:8], decider, by)
 		}
 		absent = true
 		for _, w := range it.Waits {

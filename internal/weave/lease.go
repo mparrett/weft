@@ -254,7 +254,9 @@ func (s *State) setOwner(it *Item, owner string) {
 		return
 	}
 	it.Owner = owner
-	s.owned[owner] = append(s.owned[owner], it.ID)
+	if owner != "" { // an unowned item is nobody's to list
+		s.owned[owner] = append(s.owned[owner], it.ID)
+	}
 }
 
 // Actors returns every actor the log names as a writer or an owner, sorted.

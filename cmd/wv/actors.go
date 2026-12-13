@@ -45,6 +45,10 @@ const shortIDLen = 8
 // The short form is also what `adopt` and `register --for` accept back.
 // JSON always carries the full actor.
 func actorName(a string) string {
+	if a == "" {
+		// Only an unowned item that nobody has taken has no actor to name.
+		return "whoever takes it"
+	}
 	if agentKind(a) != "agent" {
 		return a
 	}

@@ -488,3 +488,61 @@ func TestLeaseEndedSurvivesALaterWait(t *testing.T) {
 		t.Errorf("after a wait on a lapsed lease: %+v, want it still expired at the lease's own time", end)
 	}
 }
+
+// Queuing work for another agent: an unowned item wakes to ready, not to
+// whoever registered it, and the agent that takes it becomes its owner.
+func TestUnownedItemWakesToReadyForWhoeverTakesIt(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:builder")
+	build := r.id("Build the thing", "--make", "thing:built", "--take")
+	r.as("claude:operator")
+	follow := r.id("Follow up", "--wait", "thing:built", "--unowned")
+	if it := r.item(follow); it.Owner != "" || it.State != "waiting" {
+		t.Fatalf("registered: owner %q, state %s; want no owner, waiting", it.Owner, it.State)
+	}
+	if out := r.ok("show", follow); !strings.Contains(out, "none: whoever takes it") {
+		t.Fatalf("show should say nobody owns it:\n%s", out)
+	}
+	r.as("claude:builder")
+	r.ok("done", build)
+	// The operator was live when the fact landed; an owned item would have
+	// woken into a lease for it (D6). An unowned one has nobody to wake to.
+	if s := r.state(follow); s != "ready" {
+		t.Fatalf("after the build: %s, want ready", s)
+	}
+	r.as("claude:operator")
+	if out := r.ok("mine"); strings.Contains(out, follow) {
+		t.Fatalf("an unowned item is in its registrant's mine:\n%s", out)
+	}
+	r.as("claude:builder")
+	r.ok("next")
+	if it := r.item(follow); it.Owner != "claude:builder" || it.State != "doing" {
+		t.Fatalf("after next: owner %q, state %s; want the builder, doing", it.Owner, it.State)
+	}
+}
+
+func TestUnownedRefusesTakeAndFor(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	for _, args := range [][]string{{"x", "--unowned", "--take"}, {"x", "--unowned", "--for", "claude:s2"}} {
+		if code, _, stderr := r.run(append([]string{"register"}, args...)...); code != exitUsage || !strings.Contains(stderr, "--unowned") {
+			t.Errorf("register %v: exit %d, stderr %q; want a usage error", args, code, stderr)
+		}
+	}
+}
+
+// An unowned item's waits are its registrant's to drop, as an owned item's
+// are its owner's.
+func TestUnownedItemWaitsAreTheRegistrants(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:operator")
+	id := r.id("Follow up", "--wait", "thing:built", "--unowned")
+	r.as("claude:other")
+	if code, _, _ := r.run("unwait", id, "thing:built"); code != exitRejected {
+		t.Fatalf("another agent dropped the wait: exit %d", code)
+	}
+	r.as("claude:operator")
+	r.ok("unwait", id, "thing:built")
+}

@@ -73,7 +73,7 @@ func TestSnippetFlagsAllExist(t *testing.T) {
 	r := newRunner(t)
 	flagRE := regexp.MustCompile("[ `](--[a-z][a-z0-9-]*)")
 	known := map[string]string{
-		"--wait": "register", "--make": "register", "--triage": "register", "--take": "register", "--for": "register",
+		"--wait": "register", "--make": "register", "--triage": "register", "--take": "register", "--for": "register", "--unowned": "register",
 		"--ask": "wait", "--ttl": "take", "--peek": "next", "--for-user": "assert,answer", "--on": "waiting", "--no": "answer",
 		"--all": "ls", "--state": "ls", "--ns": "ls,register,next", "--workstream": "register,next",
 		"--json": "ls,show,mine,waiting,who,orphans,observe,board,env,next",
