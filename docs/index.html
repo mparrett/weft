@@ -44,6 +44,9 @@
   .card:hover{border-color:var(--accent);}
   .card b{display:block;color:var(--accent);margin-bottom:4px;}
   .card span{color:var(--muted);font-size:14px;}
+  /* A card for a companion tool carries that tool's own mark. */
+  .card.mark{display:flex;gap:14px;align-items:flex-start;}
+  .card.mark picture{flex:none;} .card.mark img{width:52px;height:auto;display:block;}
   ul{margin:0 0 14px;padding-left:20px;} li{margin-bottom:6px;}
   footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);
          color:var(--faint);font-size:13px;}
@@ -79,9 +82,14 @@ make install    # to ~/.local/bin; needs Go 1.25</code></pre>
   <a class="card" href="advanced-walkthrough.html"><b>Advanced walkthrough</b>
     <span>Two repositories, duplicates and <code>merge</code>, blast radius, routes,
     expired claims, retractions.</span></a>
-  <a class="card" href="weave-getting-started.html"><b>weave, in ten minutes</b>
+  <a class="card mark" href="weave-getting-started.html">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="weave-logo-dark-192.png">
+      <img src="weave-logo-192.png" width="192" height="192" alt="">
+    </picture>
+    <div><b>weave, in ten minutes</b>
     <span><code>wv</code>: work that waits on facts. Two agents, one person,
-    wakes, orphans, the live board, and the operator's routine.</span></a>
+    wakes, orphans, the live board, and the operator's routine.</span></div></a>
 </div>
 
 <h2>Reference</h2>
