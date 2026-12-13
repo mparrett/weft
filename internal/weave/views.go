@@ -24,10 +24,13 @@ type Producer struct {
 }
 
 // Holder is who has an item's context right now: whoever is doing it, else its
-// last owner.
+// last owner, else, for an unowned item, whoever queued it.
 func (s *State) Holder(it *Item, now time.Time) string {
 	if l := s.LeaseOf(it, now); l != nil {
 		return l.Holder
+	}
+	if it.Owner == "" {
+		return it.queuer
 	}
 	return it.Owner
 }
@@ -37,7 +40,12 @@ func (s *State) Holder(it *Item, now time.Time) string {
 func (s *State) Producers(fact string, now time.Time) []Producer {
 	var out []Producer
 	for _, it := range s.Makers(fact) {
-		out = append(out, Producer{Kind: ProducerItem, Who: s.Holder(it, now), Item: it})
+		who := s.Holder(it, now)
+		if it.Owner == "" {
+			// Whoever takes it finishes it, not whoever queued it.
+			who = ""
+		}
+		out = append(out, Producer{Kind: ProducerItem, Who: who, Item: it})
 	}
 	switch n := ParseFact(fact); n.Kind {
 	case KindUser:

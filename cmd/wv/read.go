@@ -410,7 +410,13 @@ func cmdShow(e *env, args []string) int {
 		}
 		row("doing", fmt.Sprintf("%s until %s%s", actorName(l.Holder), stamp(l.Expires), how))
 	} else {
-		row("owner", actorName(it.Owner)+" (last)")
+		if it.Owner == "" && it.Mark != "" {
+			row("owner", "none")
+		} else if it.Owner == "" {
+			row("owner", "none: whoever takes it")
+		} else {
+			row("owner", actorName(it.Owner)+" (last)")
+		}
 		if end := st.LeaseEnd(it, now); end != nil {
 			row("lease", leaseEndText(end))
 		}

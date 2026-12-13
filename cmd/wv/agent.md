@@ -32,6 +32,19 @@ it waits on the operator saying what it is. `--take` starts you on it now.
 `--for <agent>` registers it for someone else: a full actor, or the start of
 a session id the log already knows.
 
+To queue work for another agent, register it `--unowned`, waiting on what that
+agent will make:
+
+```
+wv register "deploy once the build is in" --wait thing:built --unowned
+```
+
+An item you own wakes back to you when its waits land, so queuing it as yours
+hands the follow-up to yourself. An unowned item goes to ready instead, and the
+agent that takes it (`wv next` or `wv take`) becomes its owner. Until then
+`wv mine` lists it as queued by you, its waits are yours to drop, and
+`wv adopt` carries it to your next session.
+
 ## Fact names
 
 | Shape | Example | Who makes it true |

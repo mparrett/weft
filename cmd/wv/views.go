@@ -157,6 +157,9 @@ func cmdMine(e *env, args []string) int {
 		// is always the caller's.
 		groups[state] = append(groups[state], it)
 	}
+	// Items queued for whoever takes them are nobody's yet, but their waits
+	// are the caller's to drop, so they are listed apart.
+	queued := st.QueuedBy(by)
 	if *asJSON {
 		out := map[string][]itemJSON{}
 		for _, state := range []string{weave.StateDoing, weave.StateReady, weave.StateWaiting} {
@@ -165,16 +168,19 @@ func cmdMine(e *env, args []string) int {
 				out[state] = append(out[state], toJSON(st, it, now))
 			}
 		}
+		out["queued"] = []itemJSON{}
+		for _, it := range queued {
+			out["queued"] = append(out["queued"], toJSON(st, it, now))
+		}
 		printJSON(e, out)
 		return exitOK
 	}
-	for _, state := range []string{weave.StateDoing, weave.StateReady, weave.StateWaiting} {
-		for _, it := range groups[state] {
-			fmt.Fprintln(e.stdout, itemLine(st, it, width, now))
-			printAnswers(e, st, it, now)
-			if state != weave.StateWaiting {
-				continue
-			}
+	// detail prints an item with its answers and, while it waits, who can
+	// land each unmet wait.
+	detail := func(it *weave.Item) {
+		fmt.Fprintln(e.stdout, itemLine(st, it, width, now))
+		printAnswers(e, st, it, now)
+		if st.StateOf(it, now) == weave.StateWaiting {
 			for _, w := range st.Unmet(it, now) {
 				who := cBad("nobody (orphan: see wv orphans)")
 				if ps := st.Producers(w.Fact, now); len(ps) > 0 {
@@ -186,6 +192,17 @@ func cmdMine(e *env, args []string) int {
 				}
 				fmt.Fprintf(e.stdout, "    %s  can be made true by %s\n", cFact(w.Fact), who)
 			}
+		}
+	}
+	for _, state := range []string{weave.StateDoing, weave.StateReady, weave.StateWaiting} {
+		for _, it := range groups[state] {
+			detail(it)
+		}
+	}
+	if len(queued) > 0 {
+		fmt.Fprintln(e.stdout, "queued by you, for whoever takes them:")
+		for _, it := range queued {
+			detail(it)
 		}
 	}
 	return exitOK

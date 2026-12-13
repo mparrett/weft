@@ -488,3 +488,137 @@ func TestLeaseEndedSurvivesALaterWait(t *testing.T) {
 		t.Errorf("after a wait on a lapsed lease: %+v, want it still expired at the lease's own time", end)
 	}
 }
+
+// Queuing work for another agent: an unowned item wakes to ready, not to
+// whoever registered it, and the agent that takes it becomes its owner.
+func TestUnownedItemWakesToReadyForWhoeverTakesIt(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:builder")
+	build := r.id("Build the thing", "--make", "thing:built", "--take")
+	r.as("claude:operator")
+	follow := r.id("Follow up", "--wait", "thing:built", "--unowned")
+	if it := r.item(follow); it.Owner != "" || it.State != "waiting" {
+		t.Fatalf("registered: owner %q, state %s; want no owner, waiting", it.Owner, it.State)
+	}
+	if out := r.ok("show", follow); !strings.Contains(out, "none: whoever takes it") {
+		t.Fatalf("show should say nobody owns it:\n%s", out)
+	}
+	r.as("claude:builder")
+	r.ok("done", build)
+	// The operator was live when the fact landed; an owned item would have
+	// woken into a lease for it (D6). An unowned one has nobody to wake to.
+	if s := r.state(follow); s != "ready" {
+		t.Fatalf("after the build: %s, want ready", s)
+	}
+	r.as("claude:operator")
+	// Its registrant sees it, but as queued, not as its own work.
+	if out := r.ok("mine"); !strings.Contains(out, "queued by you") || strings.Index(out, follow) < strings.Index(out, "queued by you") {
+		t.Fatalf("mine should list the item only under queued:\n%s", out)
+	}
+	r.as("claude:builder")
+	r.ok("next")
+	if it := r.item(follow); it.Owner != "claude:builder" || it.State != "doing" {
+		t.Fatalf("after next: owner %q, state %s; want the builder, doing", it.Owner, it.State)
+	}
+}
+
+func TestUnownedRefusesTakeAndFor(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	for _, args := range [][]string{{"x", "--unowned", "--take"}, {"x", "--unowned", "--for", "claude:s2"}} {
+		if code, _, stderr := r.run(append([]string{"register"}, args...)...); code != exitUsage || !strings.Contains(stderr, "--unowned") {
+			t.Errorf("register %v: exit %d, stderr %q; want a usage error", args, code, stderr)
+		}
+	}
+}
+
+// An unowned item's waits are its registrant's to drop, as an owned item's
+// are its owner's.
+func TestUnownedItemWaitsAreTheRegistrants(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:operator")
+	id := r.id("Follow up", "--wait", "thing:built", "--unowned")
+	r.as("claude:other")
+	if code, _, _ := r.run("unwait", id, "thing:built"); code != exitRejected {
+		t.Fatalf("another agent dropped the wait: exit %d", code)
+	}
+	r.as("claude:operator")
+	r.ok("unwait", id, "thing:built")
+}
+
+// A session that clears its context and adopts its old self keeps the waits
+// of what it queued unowned, and sees them in mine.
+func TestAdoptCarriesQueuedUnownedItems(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:old")
+	id := r.id("Follow up", "--wait", "thing:built", "--unowned")
+	r.as("claude:new")
+	if out := r.ok("adopt", "claude:old"); !strings.Contains(out, id) {
+		t.Fatalf("adopt did not list the queued item:\n%s", out)
+	}
+	if out := r.ok("mine"); !strings.Contains(out, "queued by you") || !strings.Contains(out, id) {
+		t.Fatalf("mine does not list the queued item:\n%s", out)
+	}
+	r.as("claude:old")
+	if code, _, _ := r.run("unwait", id, "thing:built"); code != exitRejected {
+		t.Fatalf("the adopted session still dropped the wait: exit %d", code)
+	}
+	// Adopted back: the original session speaks for it again.
+	r.ok("adopt", "claude:new")
+	r.as("claude:new")
+	if code, _, _ := r.run("unwait", id, "thing:built"); code != exitRejected {
+		t.Fatalf("a session adopted back still dropped the wait: exit %d", code)
+	}
+	r.as("claude:old")
+	r.ok("unwait", id, "thing:built")
+}
+
+func TestShowClosedUnownedItemSaysNone(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	id := r.id("x", "--wait", "thing:built", "--unowned")
+	r.ok("cancel", id)
+	if out := r.ok("show", id); strings.Contains(out, "whoever takes it") {
+		t.Fatalf("a cancelled item still offers itself to be taken:\n%s", out)
+	}
+}
+
+// An adoption moves what the old session had queued then, like what it owned
+// then; a session that keeps registering after being adopted keeps its own.
+func TestAdoptMovesOnlyItemsQueuedBeforeIt(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:a")
+	before := r.id("before", "--wait", "x:y", "--unowned")
+	r.as("claude:b")
+	r.ok("adopt", "claude:a")
+	r.as("claude:a")
+	after := r.id("after", "--wait", "x:y", "--unowned")
+	out := r.ok("mine")
+	if strings.Contains(out, before) || !strings.Contains(out, after) {
+		t.Fatalf("a's mine should list only the item queued after the adoption:\n%s", out)
+	}
+	r.ok("unwait", after, "x:y")
+	if code, _, stderr := r.run("unwait", before, "x:y"); code != exitRejected || !strings.Contains(stderr, "queued by") {
+		t.Fatalf("a dropped a wait on an item b adopted: exit %d, %s", code, stderr)
+	}
+}
+
+// Until someone takes it, an unowned item's context is its queuer's: views
+// name them as its holder, and mine shows its answers and who can land its
+// waits, as for an owned item.
+func TestQueuedItemIsHeldByItsQueuer(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:operator")
+	r.id("Deploy", "--wait", "user:alex:env=which env?", "--unowned")
+	if out := r.ok("who", "user:alex:env"); !strings.Contains(out, "held by operator") {
+		t.Fatalf("who should name the queuer as holder:\n%s", out)
+	}
+	if out := r.ok("mine"); !strings.Contains(out, "user:alex:env  can be made true by") {
+		t.Fatalf("mine should say who can land a queued item's wait:\n%s", out)
+	}
+}

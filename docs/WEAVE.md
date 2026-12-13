@@ -23,7 +23,7 @@ own and appear in no weft log.
 
 ## 1. Decisions
 
-- **D1 Model.** *Items* (one owner at a time; wait on facts; may *make* facts)
+- **D1 Model.** *Items* (at most one owner at a time; wait on facts; may *make* facts)
   and *facts* (plain strings, true or not yet). No item→item edges, ever. An
   item's state is derived from the log, never stored: **done** / **cancelled**
   if marked; else **waiting** if any wait is unmet; else **doing** if it has a
@@ -55,10 +55,14 @@ own and appear in no weft log.
   items whose unmet facts sit under my prefix, ranked by how many they would
   release, then age.
 - **D6 Affinity.** When an item's last wait lands, it goes straight to doing
-  for its last owner if that session is live, else to ready.
+  for its last owner if that session is live, else to ready. An item
+  registered `--unowned` has no owner to go to, so it goes to ready, and
+  whoever takes it becomes its owner. Why: queuing a follow-up for another
+  agent used to hand it to whoever queued it, and naming the other agent with
+  `--for` needs a session id that changes every time that agent is launched.
 - **D7 Identity.** Session id = agent. A session that clears its context is a
   new agent (its context is gone too); `wv adopt <old-id>` hands over leases
-  and asks. Subagents never hold leases. An actor is `user:<handle>` (a
+  and asks, and the items the old session queued unowned. Subagents never hold leases. An actor is `user:<handle>` (a
   person) or `<harness>:<id>` (an agent session). The harness name is only a
   prefix: no code path interprets it or checks for a particular one, so an
   unrecognized harness takes part on equal terms through `WEAVE_ACTOR`. Why:
@@ -180,7 +184,7 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 
 | `ev` | Fields | Fold |
 |---|---|---|
-| `item.add` | `ns`, `title`, `owner`, `workstream` (or null), `waits` (list of `{fact, ask}`), `makes` (list of fact names) | Creates the item. Its id is this event's id. |
+| `item.add` | `ns`, `title`, `owner` (empty for an unowned item), `workstream` (or null), `waits` (list of `{fact, ask}`), `makes` (list of fact names) | Creates the item. Its id is this event's id. |
 | `item.wait` | `item`, `fact`, `ask` (or null) | Adds a wait. Ignored on a closed or unknown item, or if the item already waits on that fact, unless that wait was declined: then it reopens as a new question, with the new `ask` if one is given. |
 | `item.unwait` | `item`, `fact` | Drops the item's wait on the fact. If that wait was holding the item, dropping it counts as a landing at `at`, for the wake rule (§3.1). Ignored on a closed or unknown item, or if there is no such wait. |
 | `item.done` | `item` | Marks the item done and settles every fact in its `makes`. |
@@ -191,7 +195,7 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 | `lease.take` | `item`, `holder`, `expires` | Records a lease and makes the holder the item's owner. |
 | `lease.release` | `item` | Ends the lease. The owner stays. |
 | `agent.seen` | `expires` | The actor was here: every lease of theirs that was live at `at` now runs to `expires`. |
-| `agent.adopt` | `from`, `to` | Open items owned by `from` are owned by `to`; live leases move with the expiry they had. |
+| `agent.adopt` | `from`, `to` | Open items owned by `from` are owned by `to`; live leases move with the expiry they had. Open unowned items that `from` queued (registered, or took over by an earlier adoption) are now `to`'s: their waits are `to`'s to drop. Items `from` queues afterwards stay its own. |
 
 `item.add` also carries `ttl`, the registrant's lease length in whole seconds
 (§3.1), and may carry `lease_expires` (`wv register --take`), which registers
@@ -317,7 +321,7 @@ rejected, `6` store error, `7` `gh` could not be asked (`wv observe` only;
 §3.2). A nonzero exit wrote nothing.
 
 ```
-wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent]
+wv register "<title>" [--wait fact[=ask]]... [--make fact]... [--for agent | --unowned]
                       [--triage] [--take] [--ns repo] [--workstream name]
 wv wait <item> <fact> [--ask "<question>"]
 wv done <item>
@@ -358,7 +362,8 @@ wv help agent
   that moment, so with none it writes nothing; declining a fact that is
   already true is refused (`5`); a later yes works normally. Who may answer a
   `user:` fact, and `--for-user`, are as for `assert` (D4).
-- `unwait` drops one wait. Only the item's owner or a person may. If the wait
+- `unwait` drops one wait. Only the item's owner (for an unowned item, whoever
+  registered it, or the session that adopted them) or a person may. If the wait
   was the last one holding the item, the item wakes the usual way. Dropping a
   wait the item does not have writes nothing. Swapping a wait is `unwait`
   then `wait`.

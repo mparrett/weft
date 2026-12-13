@@ -254,7 +254,9 @@ func (s *State) setOwner(it *Item, owner string) {
 		return
 	}
 	it.Owner = owner
-	s.owned[owner] = append(s.owned[owner], it.ID)
+	if owner != "" { // an unowned item is nobody's to list
+		s.owned[owner] = append(s.owned[owner], it.ID)
+	}
 }
 
 // Actors returns every actor the log names as a writer or an owner, sorted.
@@ -275,6 +277,31 @@ func (s *State) Actors() []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// Queuer is whose an unowned item's waits are: its registrant, or the session
+// that adopted it since (D7). It is empty for an item with an owner, whose
+// waits are the owner's.
+func (s *State) Queuer(it *Item) string {
+	if it.Owner != "" {
+		return ""
+	}
+	return it.queuer
+}
+
+// QueuedBy returns the open unowned items the actor queued (Queuer).
+func (s *State) QueuedBy(actor string) []*Item {
+	var out []*Item
+	seen := map[string]bool{}
+	// The index keeps ids an adoption or a take has since moved on; the
+	// checks drop those, as OwnedBy's do.
+	for _, id := range s.queued[actor] {
+		if it := s.Items[id]; it != nil && it.Mark == "" && it.Owner == "" && it.queuer == actor && !seen[id] {
+			seen[id] = true
+			out = append(out, it)
+		}
+	}
 	return out
 }
 
@@ -327,6 +354,14 @@ func (s *State) applyLease(e event.Event, at time.Time) {
 		// A session that cleared its context is a new agent (D7). Adoption
 		// hands it what the old one owned: live leases carry over with the
 		// time they had left, and waiting items will wake to the new owner.
+		// It also hands over what the old one queued unowned and nobody has
+		// taken: like ownership, only items that exist at this point in the
+		// log, so an adopted session that keeps registering keeps its own.
+		// Walks the index, not every item: the fold must stay linear.
+		for _, it := range s.QueuedBy(from) {
+			it.queuer = to
+			s.queued[to] = append(s.queued[to], it.ID)
+		}
 		for _, it := range s.OwnedBy(from) {
 			if l := s.LeaseOf(it, at); l != nil {
 				it.lease = &Lease{Holder: to, At: at, Expires: l.Expires, Length: l.Length}

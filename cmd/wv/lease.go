@@ -342,7 +342,7 @@ func cmdAdopt(e *env, args []string) int {
 		if from == by {
 			return nil, reject("%s is you", actorName(from))
 		}
-		if adopted = st.OwnedBy(from); len(adopted) == 0 {
+		if adopted = append(st.OwnedBy(from), st.QueuedBy(from)...); len(adopted) == 0 {
 			return nil, nil
 		}
 		ev := weave.AgentAdopt(from, by, now)
@@ -364,7 +364,7 @@ func cmdAdopt(e *env, args []string) int {
 		return exitOK
 	}
 	if len(adopted) == 0 {
-		fmt.Fprintf(e.stderr, "wv: %s owns no open items; nothing written\n", actorName(from))
+		fmt.Fprintf(e.stderr, "wv: %s owns or queued no open items; nothing written\n", actorName(from))
 		return exitOK
 	}
 	width := idWidth(st)
