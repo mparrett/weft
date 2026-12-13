@@ -99,6 +99,18 @@
            font:600 11.5px ui-monospace, Menlo, monospace; white-space:nowrap; }
   .token.relayed { background:var(--user); }
   .note { position:absolute; font-size:11px; color:var(--faint); white-space:nowrap; }
+  /* The trail: what left the board recently, parked along the exit road. */
+  .trail { position:absolute; left:0; top:0; height:22px; line-height:22px; padding:0 9px; border-radius:11px; z-index:2;
+           font-size:11.5px; white-space:nowrap; overflow:hidden; cursor:pointer; display:flex; align-items:center;
+           background:color-mix(in srgb, var(--c, var(--faint)) 16%, var(--panel)); color:var(--ink); transition:opacity .6s; }
+  .trail .tt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .trail .dot { flex:none; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; vertical-align:1px; background:var(--c); }
+  .trail .ok { flex:none; color:var(--c); font-weight:700; margin-right:5px; }
+  .trail .age { flex:none; color:var(--muted); margin-left:6px; }
+  .trail.fact { cursor:default; }
+  .trail.more { background:transparent; color:var(--faint); cursor:default; justify-content:flex-end; }
+  .trail.new { animation:trail-in .7s ease-out; }
+  @keyframes trail-in { from { opacity:0; transform:var(--from); } }
   #empty { padding:40px; color:var(--muted); }
   /* Filters and folding: one row of chips; what is on lives in the URL fragment. */
   .controls { display:flex; flex-wrap:nowrap; align-items:center; gap:6px 8px; padding:0 22px 12px; font-size:12px; color:var(--muted);
@@ -545,6 +557,62 @@ function geom(nCols, nRows, nDepots, top = 190) {
   return G;
 }
 
+// The trail: items done and facts settled inside the snapshot's window, as
+// chips along the exit road, newest nearest "done →", fading with age. A
+// fact an item made true when it was done is left out: the item's chip
+// already says so. `newer` marks what arrived since the last snapshot.
+function drawTrail(raw, G, newer) {
+  for (const e of stage.querySelectorAll(".trail")) e.remove();
+  if (!raw || !G) return;
+  const doneIds = new Set(raw.done.map(i => i.id));
+  const entries = [
+    ...raw.done.map(it => ({ at: it.marked_at || it.at, it })),
+    ...raw.settled.filter(f => !(f.item && doneIds.has(f.item))).map(f => ({ at: f.at, f })),
+  ].sort((a, b) => parseTime(b.at) - parseTime(a.at));
+  if (!entries.length) return;
+  const W = document.body.classList.contains("narrow") ? 120 : 150, GAP = 8, RH = 28;
+  // One row above the road; more below it, over the ready, doing and actors
+  // zones, as far as the header leaves room above their names.
+  const right = G.W - 74, left = G.MID + 10;
+  const ys = [G.EXIT - 24];
+  for (let y = G.EXIT + 26; y + 11 < TOP - 52; y += RH) ys.push(y);
+  const perRow = Math.max(1, Math.floor((right - left + GAP) / (W + GAP)));
+  let n = perRow * ys.length;
+  const over = entries.length - n;
+  if (over > 0) n -= 1;
+  const slot = i => ({ x: right - W - (i % perRow) * (W + GAP), y: ys[Math.floor(i / perRow)] });
+  entries.slice(0, n).forEach((en, i) => {
+    const { x, y } = slot(i);
+    const hours = (boardNow() - parseTime(en.at)) / 3.6e6;
+    const e = make("div", "trail" + (en.f ? " fact" : ""));
+    if (en.it) {
+      const it = en.it, who = it.marked_by || it.owner;
+      e.style.setProperty("--c", hueOf(it.owner));
+      e.append(make("span", "dot"), make("span", "tt", it.title), make("span", "age", ago(en.at)));
+      e.title = `${it.title}\n${it.state} ${ago(en.at)} ago${who ? " by " + short(who) : ""} · ${it.ns}`;
+      e.onclick = ev => { ev.stopPropagation(); setHash("sel", [it.id]); };
+    } else {
+      const f = en.f;
+      // A settled fact has no producers left to ask; its name says whether GitHub made it.
+      e.style.setProperty("--c", factColor({ fact: f.fact, producers: /^(pr|gh):/.test(f.fact) ? [{ kind: "adapter" }] : [] }));
+      e.append(make("span", "ok", "✓"), make("span", "tt", f.fact), make("span", "age", ago(en.at)));
+      e.title = `${f.fact}\nmade true ${ago(en.at)} ago by ${short(f.by)}${f.answer ? "\n“" + f.answer + "”" : ""}`;
+    }
+    // Fresh entries are solid; a day old, they are faint.
+    e.style.opacity = String(1 - 0.6 * Math.min(1, hours / 24));
+    e.style.width = W + "px";
+    e.style.transform = `translate(${x}px, ${y - 11}px)`;
+    if (newer && parseTime(en.at) > parseTime(newer)) { e.classList.add("new"); e.style.setProperty("--from", `translate(${x + 40}px, ${y - 11}px)`); }
+    stage.appendChild(e);
+  });
+  if (over > 0) {
+    const e = make("div", "trail more", `+${over + 1} earlier`), { x, y } = slot(n);
+    e.style.width = W + "px";
+    e.style.transform = `translate(${x}px, ${y - 11}px)`;
+    stage.appendChild(e);
+  }
+}
+
 // A depot keeps the row it was first given within a drawing, so an agent
 // never jumps between the two snapshots; people sit below the agents. Live,
 // the drawing carries on from snapshot to snapshot, so the order already on
@@ -865,6 +933,7 @@ async function transition(prev, next) {
     // A new ground wipes the band labels; put them back with the cards, or
     // they blink out on every replay.
     drawBands(raw, G);
+    drawTrail(raw, G);
     await sleep(500);
   }
   drawn = { snap: raw, G, dims: need };
@@ -934,6 +1003,7 @@ async function transition(prev, next) {
   for (const m of stage.querySelectorAll(".more")) m.remove();
   for (const m of N.more) { const d = make("div", "more", `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
   summary(next);
+  drawTrail(nextRaw, G, raw.at);
   drawn = { snap: nextRaw, G, dims: need };
   window.onresize = () => fit(G);
 }
@@ -1247,6 +1317,7 @@ function show(snap) {
   const G = geom(dims.cols, dims.rows, dims.nd, dims.top);
   drawGround(G);
   paint(snap, G);
+  drawTrail(raw, G);
   drawn = { snap: raw, G, dims };
   window.onresize = () => fit(G);
 }
