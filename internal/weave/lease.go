@@ -280,23 +280,14 @@ func (s *State) Actors() []string {
 	return out
 }
 
-// Queuer is who an unowned item's waits belong to: its registrant, or the
-// session that adopted it, followed through every adoption since. It is
-// empty for an item with an owner, whose waits are the owner's.
+// Queuer is whose an unowned item's waits are: its registrant, or the session
+// that adopted it since (D7). It is empty for an item with an owner, whose
+// waits are the owner's.
 func (s *State) Queuer(it *Item) string {
 	if it.Owner != "" {
 		return ""
 	}
-	a := it.By
-	// The map has no cycles (see KindAgentAdopt); the bound is only a guard.
-	for i := 0; i < 64; i++ {
-		next, ok := s.heir[a]
-		if !ok {
-			break
-		}
-		a = next
-	}
-	return a
+	return it.queuer
 }
 
 // QueuedBy returns the open unowned items the actor queued (Queuer), in file
@@ -360,12 +351,14 @@ func (s *State) applyLease(e event.Event, at time.Time) {
 		// A session that cleared its context is a new agent (D7). Adoption
 		// hands it what the old one owned: live leases carry over with the
 		// time they had left, and waiting items will wake to the new owner.
-		// It also hands over what the old one queued unowned (Queuer).
-		s.heir[from] = to
-		// The adopter is live, so whatever adopted it earlier no longer
-		// speaks for it. Clearing that also keeps the map free of cycles:
-		// an adoption's target never has an heir.
-		delete(s.heir, to)
+		// It also hands over what the old one queued unowned and nobody has
+		// taken: like ownership, only items that exist at this point in the
+		// log, so an adopted session that keeps registering keeps its own.
+		for _, id := range s.order {
+			if it := s.Items[id]; it != nil && it.Mark == "" && it.Owner == "" && it.queuer == from {
+				it.queuer = to
+			}
+		}
 		for _, it := range s.OwnedBy(from) {
 			if l := s.LeaseOf(it, at); l != nil {
 				it.lease = &Lease{Holder: to, At: at, Expires: l.Expires, Length: l.Length}

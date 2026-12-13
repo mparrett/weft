@@ -75,8 +75,11 @@ type Item struct {
 	// Owner is the last owner: whoever the item was registered for, until
 	// someone takes it. It outlives the lease, which is how an expired or
 	// waiting item remembers who had its context (D2).
-	Owner  string
-	By     string
+	Owner string
+	By    string
+	// queuer is whose waits an unowned item's are: its registrant, moved by
+	// adoption the way an owner is (Queuer).
+	queuer string
 	Source string
 	At     time.Time
 	Waits  []Wait
@@ -161,15 +164,13 @@ type State struct {
 	seen     map[string][]time.Time
 	renewals map[string][]renewal
 	owned    map[string][]string
-	// heir maps an adopted session to the one that adopted it (D7).
-	heir map[string]string
 }
 
 // New returns an empty state.
 func New() *State {
 	return &State{
 		Items: map[string]*Item{}, Facts: map[string]*Fact{}, Observed: map[string]*Observation{}, Declined: map[string]*Decline{},
-		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{}, heir: map[string]string{},
+		seen: map[string][]time.Time{}, renewals: map[string][]renewal{}, owned: map[string][]string{},
 	}
 }
 
@@ -190,6 +191,9 @@ func (s *State) Apply(e event.Event) error {
 		}
 		s.Items[it.ID] = it
 		s.setOwner(it, e.Str("owner"))
+		if it.Owner == "" {
+			it.queuer = it.By
+		}
 		// register --take: the lease rides in the item.add, so there is no
 		// moment at which the item exists and is up for grabs.
 		if expires, err := time.Parse(time.RFC3339, e.Str("lease_expires")); err == nil {

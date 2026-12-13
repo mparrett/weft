@@ -195,7 +195,7 @@ The log is `$WEAVE_HOME/log.jsonl`, else `$XDG_DATA_HOME/weave/log.jsonl`, else
 | `lease.take` | `item`, `holder`, `expires` | Records a lease and makes the holder the item's owner. |
 | `lease.release` | `item` | Ends the lease. The owner stays. |
 | `agent.seen` | `expires` | The actor was here: every lease of theirs that was live at `at` now runs to `expires`. |
-| `agent.adopt` | `from`, `to` | Open items owned by `from` are owned by `to`; live leases move with the expiry they had. Unowned items that `from` registered, or adopted, are `to`'s to drop waits from; `to` speaks for itself again, whatever adopted it earlier. |
+| `agent.adopt` | `from`, `to` | Open items owned by `from` are owned by `to`; live leases move with the expiry they had. Open unowned items that `from` queued (registered, or took over by an earlier adoption) are now `to`'s: their waits are `to`'s to drop. Items `from` queues afterwards stay its own. |
 
 `item.add` also carries `ttl`, the registrant's lease length in whole seconds
 (§3.1), and may carry `lease_expires` (`wv register --take`), which registers

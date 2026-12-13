@@ -585,3 +585,24 @@ func TestShowClosedUnownedItemSaysNone(t *testing.T) {
 		t.Fatalf("a cancelled item still offers itself to be taken:\n%s", out)
 	}
 }
+
+// An adoption moves what the old session had queued then, like what it owned
+// then; a session that keeps registering after being adopted keeps its own.
+func TestAdoptMovesOnlyItemsQueuedBeforeIt(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:a")
+	before := r.id("before", "--wait", "x:y", "--unowned")
+	r.as("claude:b")
+	r.ok("adopt", "claude:a")
+	r.as("claude:a")
+	after := r.id("after", "--wait", "x:y", "--unowned")
+	out := r.ok("mine")
+	if strings.Contains(out, before) || !strings.Contains(out, after) {
+		t.Fatalf("a's mine should list only the item queued after the adoption:\n%s", out)
+	}
+	r.ok("unwait", after, "x:y")
+	if code, _, stderr := r.run("unwait", before, "x:y"); code != exitRejected || !strings.Contains(stderr, "queued by") {
+		t.Fatalf("a dropped a wait on an item b adopted: exit %d, %s", code, stderr)
+	}
+}
