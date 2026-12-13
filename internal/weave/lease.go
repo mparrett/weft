@@ -290,12 +290,15 @@ func (s *State) Queuer(it *Item) string {
 	return it.queuer
 }
 
-// QueuedBy returns the open unowned items the actor queued (Queuer), in file
-// order.
+// QueuedBy returns the open unowned items the actor queued (Queuer).
 func (s *State) QueuedBy(actor string) []*Item {
 	var out []*Item
-	for _, id := range s.order {
-		if it := s.Items[id]; it != nil && it.Mark == "" && it.Owner == "" && s.Queuer(it) == actor {
+	seen := map[string]bool{}
+	// The index keeps ids an adoption or a take has since moved on; the
+	// checks drop those, as OwnedBy's do.
+	for _, id := range s.queued[actor] {
+		if it := s.Items[id]; it != nil && it.Mark == "" && it.Owner == "" && it.queuer == actor && !seen[id] {
+			seen[id] = true
 			out = append(out, it)
 		}
 	}
@@ -354,10 +357,10 @@ func (s *State) applyLease(e event.Event, at time.Time) {
 		// It also hands over what the old one queued unowned and nobody has
 		// taken: like ownership, only items that exist at this point in the
 		// log, so an adopted session that keeps registering keeps its own.
-		for _, id := range s.order {
-			if it := s.Items[id]; it != nil && it.Mark == "" && it.Owner == "" && it.queuer == from {
-				it.queuer = to
-			}
+		// Walks the index, not every item: the fold must stay linear.
+		for _, it := range s.QueuedBy(from) {
+			it.queuer = to
+			s.queued[to] = append(s.queued[to], it.ID)
 		}
 		for _, it := range s.OwnedBy(from) {
 			if l := s.LeaseOf(it, at); l != nil {

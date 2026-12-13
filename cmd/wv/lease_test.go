@@ -606,3 +606,19 @@ func TestAdoptMovesOnlyItemsQueuedBeforeIt(t *testing.T) {
 		t.Fatalf("a dropped a wait on an item b adopted: exit %d, %s", code, stderr)
 	}
 }
+
+// Until someone takes it, an unowned item's context is its queuer's: views
+// name them as its holder, and mine shows its answers and who can land its
+// waits, as for an owned item.
+func TestQueuedItemIsHeldByItsQueuer(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.as("claude:operator")
+	r.id("Deploy", "--wait", "user:alex:env=which env?", "--unowned")
+	if out := r.ok("who", "user:alex:env"); !strings.Contains(out, "held by operator") {
+		t.Fatalf("who should name the queuer as holder:\n%s", out)
+	}
+	if out := r.ok("mine"); !strings.Contains(out, "user:alex:env  can be made true by") {
+		t.Fatalf("mine should say who can land a queued item's wait:\n%s", out)
+	}
+}
