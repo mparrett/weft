@@ -134,6 +134,50 @@
   #panel .back { padding:0 9px; margin:0 0 10px; font-size:12px; }
   /* A question can carry a long path with no break in it; wrap it rather than scroll sideways. */
   #panel { overflow-wrap:anywhere; }
+  /* Phone: the board turned 90° into lists (renderPhone). The grid, its controls
+     and legend step aside, and the item panel becomes a bottom sheet. */
+  #phone { display:none; }
+  body.phone #phone { display:block; max-width:520px; margin:0 auto; padding:0 12px 40px; }
+  body.phone .controls, body.phone .legend, body.phone #wrap, body.phone #sum, body.phone #replay { display:none; }
+  body.phone header { padding:12px 16px 4px; }
+  body.phone #panel { top:auto; left:0; right:0; bottom:0; width:auto; max-height:85vh; border-radius:18px 18px 0 0;
+                      box-shadow:inset 0 5px 0 var(--c, var(--mark)), 0 -12px 40px rgba(0,0,0,.35); }
+  #phone .psum { font-size:14px; color:var(--muted); padding:0 4px 8px; }
+  #phone .psum b { color:var(--ink); } #phone .psum .you { color:var(--user); } #phone .psum .bad { color:var(--bad); }
+  #phone nav { position:sticky; top:0; z-index:5; background:var(--bg); padding:6px 0 8px; display:flex; gap:6px; }
+  #phone nav button { flex:1; font-weight:600; font-size:14px; color:var(--muted); background:var(--panel); border-radius:12px; padding:9px 2px; }
+  #phone nav button[aria-pressed=true] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  #phone nav button { text-transform:capitalize; }
+  #phone nav .n { font-weight:400; opacity:.75; margin-left:3px; }
+  #phone h3 { font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--faint); margin:18px 4px 8px; font-weight:600; }
+  #phone .empty { color:var(--faint); font-size:14px; padding:4px 6px 10px; }
+  #phone .q { position:relative; background:color-mix(in srgb, var(--c, var(--faint)) 14%, var(--panel)); border-radius:14px; padding:11px 14px 12px 16px; margin:0 0 9px; overflow:hidden; }
+  #phone .q::before { content:""; position:absolute; left:0; top:0; bottom:0; width:5px; background:var(--c, var(--faint)); }
+  #phone .q .t { font-weight:600; font-size:15.5px; }
+  #phone .q .m { color:var(--muted); font-size:12.5px; margin:3px 0 4px; font-family:ui-monospace, Menlo, monospace; }
+  #phone .row { display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--panel); border-radius:12px; margin:0 0 5px; cursor:pointer; }
+  #phone .q .row { margin:6px 0 0; background:color-mix(in srgb, var(--bg) 55%, var(--panel)); }
+  #phone .row .dot { flex:none; width:10px; height:10px; border-radius:50%; background:var(--c); }
+  #phone .row .tt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:15px; }
+  #phone .row .a { flex:none; color:var(--muted); font-size:12.5px; }
+  #phone .row.quiet { opacity:.55; cursor:default; }
+  #phone .chips { display:flex; flex-wrap:wrap; gap:6px; margin:12px 4px 6px; }
+  #phone .chip { font:12.5px ui-monospace, Menlo, monospace; padding:3px 9px; border-radius:999px; border:1.5px solid var(--fc); color:var(--fc); }
+  #phone .more { width:100%; color:var(--muted); border-style:dashed; border-radius:12px; padding:9px; margin-bottom:5px; }
+  #phone .seg { display:flex; gap:6px; margin:4px 4px 0; font-size:13px; color:var(--muted); align-items:center; }
+  #phone .seg button { font-size:13px; color:var(--muted); padding:3px 10px; }
+  #phone .seg button[aria-pressed=true] { color:var(--bg); background:var(--muted); border-color:var(--muted); }
+  #phone details > summary { list-style:none; cursor:pointer; padding:10px 6px 4px; font-weight:600; }
+  #phone details > summary::before { content:"▸ "; color:var(--faint); } #phone details[open] > summary::before { content:"▾ "; }
+  #phone summary .n { color:var(--muted); font-weight:400; }
+  #phone .tl { padding-left:18px; margin:4px 0 0 8px; border-left:2px solid var(--mark); }
+  #phone .ev { position:relative; padding:6px 0 10px; }
+  #phone .ev::before { content:""; position:absolute; left:-25px; top:11px; width:10px; height:10px; border-radius:50%; background:var(--c); border:2px solid var(--bg); }
+  #phone .ev .w { color:var(--muted); font-size:12.5px; }
+  #phone .ev .x { font-size:15px; } #phone .ev .f { font:13.5px ui-monospace, Menlo, monospace; color:var(--c); }
+  #phone .ev .ans { color:var(--muted); font-size:13.5px; font-style:italic; }
+  #phone .ev.tap { cursor:pointer; }
+  .tomap { font-size:13px; color:var(--muted); }
   #panel .item { padding:10px 14px 12px 14px; margin:0 0 10px; border-radius:10px; cursor:pointer;
                  background:color-mix(in srgb, var(--c) 14%, var(--panel)); }
   #panel .item .t .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:8px; vertical-align:1px; background:var(--c); }
@@ -195,6 +239,7 @@
   <span class="meta" id="meta"></span>
   <span class="sum" id="sum"></span>
   <button id="replay" hidden>replay last change</button>
+  <button id="tomap" class="tomap" hidden></button>
   <span class="meta" id="live"></span>
 </header>
 <div class="controls" id="controls"></div>
@@ -229,6 +274,7 @@
     <dt><kbd>?</kbd></dt><dd>show or hide this card</dd>
   </dl>
 </div>
+<div id="phone"></div>
 <div id="wrap"><div id="stage"></div></div>
 <noscript>This page needs JavaScript to draw the snapshot embedded in it.</noscript>
 <script>
@@ -947,6 +993,173 @@ function sameRows(before) {
 // Called before any car of a snapshot is drawn, so a lease's first tick
 // measures against that snapshot's time and not the page's load time.
 function setClock(s) { clockBase = { at: parseTime(s.at), wall: Date.now() }; }
+// ---------- phone ----------
+// Below PHONE_BELOW pixels the board is drawn as lists instead of the grid:
+// lanes become rows of fact chips with their cards under them. phone=1 or
+// phone=0 in the fragment forces it either way ("map" and "lists" switch).
+const PHONE_BELOW = 640;
+const phone = () => { const h = hashList("phone")[0]; return h === "1" || (h !== "0" && window.innerWidth < PHONE_BELOW); };
+const PTABS = ["now", "waiting", "you", "recent"];
+const ptab = () => { const t = hashList("tab")[0]; return PTABS.includes(t) ? t : "now"; };
+// On a narrow screen a fact keeps only what tells it apart: a person's facts
+// lose their "user:" prefix, and on a board with one person their handle too;
+// a pull request keeps its repo name and number.
+let solePerson = null;
+const factShort = f => {
+  if (solePerson && f.startsWith(solePerson + ":")) return f.slice(solePerson.length + 1);
+  if (f.startsWith("user:")) return f.slice(5);
+  const m = f.match(/^(?:pr|gh):[^/]+\/([^#]+)#(\d+)(?:@\w+)?:(.+)$/);
+  return m ? `${m[1]}#${m[2]} ${m[3]}` : f;
+};
+const holderOf = it => (it.lease && it.lease.holder) || it.owner;
+function prow(it, right) {
+  const r = make("div", "row"); r.style.setProperty("--c", hueOf(holderOf(it)));
+  r.append(make("span", "dot"), make("span", "tt", it.title), make("span", "a", right));
+  r.onclick = () => setHash("sel", [it.id]);
+  return r;
+}
+// What waits on people: one entry per question, not per item, since one
+// answer settles it for every item that asked. Most-releasing first, then oldest.
+function questions(raw) {
+  const col = Object.fromEntries(raw.columns.map(c => [c.fact, c])), by = {};
+  for (const it of raw.lanes.flatMap(l => l.items)) for (const w of it.waits || []) {
+    // A declined wait is not an open question, as everywhere else on the board.
+    if (w.met || w.declined || !w.fact.startsWith("user:")) continue;
+    const q = by[w.fact] ??= { fact: w.fact, ask: "", items: [], c: col[w.fact] || {} };
+    q.ask ||= w.ask || ""; q.items.push(it);
+  }
+  return Object.values(by).sort((a, b) => (b.c.releases || 0) - (a.c.releases || 0) || parseTime(a.c.since) - parseTime(b.c.since));
+}
+function recentOf(raw) {
+  const doneIds = new Set(raw.done.map(i => i.id));
+  return [...raw.done.map(it => ({ at: it.marked_at || it.at, it })), ...raw.settled.filter(f => !(f.item && doneIds.has(f.item))).map(f => ({ at: f.at, f }))]
+    .sort((a, b) => parseTime(b.at) - parseTime(a.at));
+}
+function renderPhone(raw) {
+  const root = document.getElementById("phone"); root.replaceChildren();
+  summary(raw);
+  const people = raw.agents.filter(a => a.kind === "user").map(a => a.id);
+  solePerson = people.length === 1 ? people[0] : null;
+  const qs = questions(raw), stuck = raw.columns.filter(c => c.orphan || c.dead), rec = recentOf(raw);
+  const nWait = raw.lanes.reduce((n, l) => n + l.items.length, 0), nDoing = raw.doing.reduce((n, d) => n + d.items.length, 0);
+  const sum = make("div", "psum");
+  sum.append(make("b", "you", qs.length), ` question${qs.length === 1 ? "" : "s"} for ${people.length > 1 ? "people" : "you"} · `,
+    make("b", "", raw.ready.length), " ready · ", make("b", "", nDoing), " doing · ", make("b", "", raw.done.length), " done");
+  if (stuck.length) sum.append(" · ", make("b", "bad", stuck.length), " stuck");
+  root.appendChild(sum);
+  // "You" when the board has one person in it, which is the usual case; several get a section each.
+  const youLabel = people.length > 1 ? "people" : "you";
+  const counts = { now: raw.ready.length + nDoing, waiting: nWait, you: qs.length, recent: rec.length };
+  const nav = make("nav");
+  for (const t of PTABS) {
+    const b = make("button", "", t === "you" ? youLabel : t); b.append(make("span", "n", counts[t]));
+    b.setAttribute("aria-pressed", t === ptab()); b.onclick = () => setHash("tab", [t]);
+    nav.appendChild(b);
+  }
+  root.appendChild(nav);
+  const sec = make("section"); root.appendChild(sec);
+  const h3 = t => sec.appendChild(make("h3", "", t));
+  const empty = t => sec.appendChild(make("div", "empty", t));
+  ({
+    now() {
+      if (stuck.length) {
+        h3("stuck · nobody can make these true");
+        for (const c of stuck) {
+          const q = make("div", "q"); q.style.setProperty("--c", "var(--bad)");
+          q.append(make("div", "t", factShort(c.fact)), make("div", "m", `${c.waiters} waiting · ${c.dead ? "dead: " + (c.detail || "") : "orphan"}`));
+          sec.appendChild(q);
+        }
+      }
+      h3(`doing · ${nDoing}`);
+      if (!nDoing) empty("Nobody is working on anything right now.");
+      for (const d of raw.doing) for (const it of d.items) sec.appendChild(prow(it, short(d.agent).split(" ")[0]));
+      h3(`ready · ${raw.ready.length}`);
+      for (const it of raw.ready) sec.appendChild(prow(it, it.lease_ended ? "ran out" : ago(it.at)));
+      const agents = raw.agents.filter(a => a.kind === "agent").sort((x, y) => (y.live - x.live) || (y.waiting + y.ready + y.doing) - (x.waiting + x.ready + x.doing));
+      h3(`agents · ${agents.filter(a => a.live).length} live of ${agents.length}`);
+      for (const a of agents) {
+        const r = make("div", "row" + (a.live ? "" : " quiet")); r.style.setProperty("--c", hueOf(a.id));
+        r.append(make("span", "dot"), make("span", "tt", short(a.id)), make("span", "a", `${a.waiting} waiting · ${a.ready} ready${a.doing ? " · " + a.doing + " doing" : ""}`));
+        // A live agent opens its list in the panel, as a click on its box does on the grid.
+        if (a.live) { r.style.cursor = "pointer"; r.onclick = () => setHashes({ actor: [a.id], sel: [] }); }
+        sec.appendChild(r);
+      }
+    },
+    waiting() {
+      const group = hashList("pgroup")[0] === "repo";
+      const seg = make("div", "seg"); seg.append("group:");
+      for (const [k, lbl] of [["", "none"], ["repo", "by repo"]]) {
+        const b = make("button", "", lbl); b.setAttribute("aria-pressed", (k === "repo") === group); b.onclick = () => setHash("pgroup", k ? [k] : []); seg.appendChild(b);
+      }
+      sec.appendChild(seg);
+      const laneEl = (l, into) => {
+        const chips = make("div", "chips");
+        for (const f of l.waits) { const ch = make("span", "chip", factShort(f)); ch.style.setProperty("--fc", factColor(raw.columns.find(c => c.fact === f) || { fact: f })); chips.appendChild(ch); }
+        into.appendChild(chips);
+        const rows = l.items.map(it => prow(it, ago(it.at)));
+        rows.slice(0, 3).forEach(r => into.appendChild(r));
+        if (rows.length > 3) { const m = make("button", "more", `+ ${rows.length - 3} more`); m.onclick = () => m.replaceWith(...rows.slice(3)); into.appendChild(m); }
+      };
+      if (!raw.lanes.length) return empty("Nothing is waiting.");
+      if (!group) { h3(`${raw.lanes.length} lanes · busiest first`); for (const l of raw.lanes) laneEl(l, sec); return; }
+      // Split by repo, as the grid's bands do, busiest repo first.
+      const by = {};
+      for (const l of raw.lanes) for (const it of l.items) ((by[it.ns] ??= {})[l.key] ??= { ...l, items: [] }).items.push(it);
+      const size = ls => ls.reduce((n, l) => n + l.items.length, 0);
+      const repos = Object.entries(by).map(([ns, ls]) => [ns, Object.values(ls)]).sort((a, b) => size(b[1]) - size(a[1]));
+      h3(`${repos.length} repos`);
+      for (const [ns, ls] of repos) {
+        const d = make("details"), sm = make("summary", "", ns + " "); sm.appendChild(make("span", "n", size(ls)));
+        d.appendChild(sm); for (const l of ls) laneEl(l, d); sec.appendChild(d);
+      }
+    },
+    you() {
+      if (!qs.length) return empty("Nothing is waiting on anyone.");
+      for (const who of people.length > 1 ? people : [null]) {
+        const mine = who ? qs.filter(q => q.fact.startsWith(who + ":")) : qs;
+        if (who) h3(`${short(who)} · ${mine.length}`);
+        for (const q of mine) {
+          const card = make("div", "q"); card.style.setProperty("--c", "var(--user)");
+          card.append(make("div", "t", q.ask || factShort(q.fact)),
+            make("div", "m", `${factShort(q.fact)} · asked ${ago(q.c.since || q.items[0].at)} ago${q.c.releases ? " · frees " + q.c.releases : ""}`));
+          // Tapping an item opens it in the panel, which carries the answer box when the board was served with --answer.
+          for (const it of q.items) card.appendChild(prow(it, short(holderOf(it)).split(" ")[0]));
+          sec.appendChild(card);
+        }
+      }
+    },
+    recent() {
+      h3(`last ${Math.round((parseTime(raw.at) - parseTime(raw.since)) / 3.6e6)}h · newest first`);
+      if (!rec.length) return empty("Nothing finished or settled in that time.");
+      const tl = make("div", "tl");
+      for (const en of rec) {
+        const ev = make("div", "ev");
+        if (en.it) {
+          ev.style.setProperty("--c", hueOf(en.it.owner)); ev.classList.add("tap");
+          ev.append(make("div", "w", `${ago(en.at)} ago · ${en.it.state} by ${short(en.it.marked_by || en.it.owner)}`), make("div", "x", en.it.title));
+          ev.onclick = () => setHash("sel", [en.it.id]);
+        } else {
+          const f = en.f;
+          ev.style.setProperty("--c", factColor({ fact: f.fact, producers: /^(pr|gh):/.test(f.fact) ? [{ kind: "adapter" }] : [] }));
+          ev.append(make("div", "w", `${ago(en.at)} ago · ${f.for_user ? "relayed by " + short(f.by) + " for " + f.for_user : "by " + short(f.by)}`), make("div", "f", "✓ " + factShort(f.fact)));
+          if (f.answer) ev.appendChild(make("div", "ans", "“" + f.answer + "”"));
+        }
+        tl.appendChild(ev);
+      }
+      sec.appendChild(tl);
+    },
+  })[ptab()]();
+}
+// The header's switch between the lists and the grid, shown only where the
+// lists are the default, so a wide window never sees it.
+function phoneSwitch() {
+  const b = document.getElementById("tomap"), narrowWin = window.innerWidth < PHONE_BELOW;
+  b.hidden = !narrowWin;
+  b.textContent = phone() ? "map ↗" : "← lists";
+  b.title = phone() ? "the full board, as a grid" : "back to the lists";
+  b.onclick = () => setHash("phone", [phone() ? "0" : "1"]);
+}
+
 function summary(s) {
   document.getElementById("meta").textContent = "snapshot " + s.at.replace("T", " ").replace(/\.\d+Z$/, " UTC");
   const sum = document.getElementById("sum"); sum.replaceChildren();
@@ -1237,11 +1450,24 @@ function actorPanel(raw, id, panel) {
 }
 // live.js may hang extra controls on the panel; a page written to a file has none.
 let panelHook = null;
-function refreshUi() { const raw = drawn && drawn.snap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); drawBands(); } }
+// In phone mode there is no grid drawing, and the panel follows the lists' snapshot.
+let phoneSnap = null;
+function refreshUi() { const raw = drawn ? drawn.snap : phoneSnap; if (raw) { renderControls(raw); renderPanel(raw); finder.refresh(); if (drawn) drawBands(); } }
 
 function show(snap) {
   setDensity();
+  document.body.classList.toggle("phone", phone());
+  phoneSwitch();
+  if (phone()) {
+    // Hues come from the actors' order, which placing the depots sets.
+    // Ages count from the snapshot's time, as on the grid, not from when the page opened.
+    setClock(snap); placeDepots([snap]); renderPhone(snap); phoneSnap = snap;
+    // The grid is not on screen: the next grid drawing starts afresh.
+    drawn = null; stage.replaceChildren(); for (const k of Object.keys(el)) delete el[k];
+    return;
+  }
   // Depots first: the "by agent" lane order, inside view(), ranks by them.
+  phoneSnap = null;
   const raw = snap, nd = placeDepots([snap]); snap = view(snap);
   const dims = { cols: snap.columns.length, rows: rowsOf(snap), nd, top: headroom(snap) };
   const G = geom(dims.cols, dims.rows, dims.nd, dims.top);
@@ -1265,7 +1491,8 @@ if (!DATA) {
   // dropped while the header still said "live".
   const enqueue = job => (queue = queue.then(async () => { btn.disabled = true; try { await job(); } finally { btn.disabled = false; } })
     .catch(err => console.error("weave lanes:", err)));
-  btn.onclick = () => last && enqueue(() => transition(last.from, last.to));
+  // Replay animates the grid; the lists have nothing to animate (its button is hidden there, this covers the r key).
+  btn.onclick = () => last && !phone() && enqueue(() => transition(last.from, last.to));
   // The last change also goes in this tab's sessionStorage, so a reload, or
   // two, keeps the replay while the board has not moved since.
   const LAST = KEY + ":last";
@@ -1284,18 +1511,25 @@ if (!DATA) {
     if (moved(shown, next)) { last = { from: shown, to: next }; btn.hidden = false; keepLast(); } else if (last) last.to = next;
     const from = shown; shown = next;
     // If the animation fails, draw the new snapshot plainly rather than stay on the old one.
-    try { await transition(from, next); } catch (err) { console.error("weave lanes:", err); show(next); }
+    if (phone()) show(next);
+    else try { await transition(from, next); } catch (err) { console.error("weave lanes:", err); show(next); }
     refreshUi();
   });
   // `wv board --serve` adds live.js, which feeds new snapshots through this.
   // Groups and filters redraw the board; selecting an item only opens the panel.
-  const viewKey = () => ["open", "sort", "rev", "band", "bfold", "dense", "narrow", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|");
+  // phone() is in the key itself, not just its fragment value, so crossing
+  // the width by resizing redraws too; tab and pgroup are the lists' own view.
+  const viewKey = () => ["open", "sort", "rev", "band", "bfold", "dense", "narrow", "phone", "tab", "pgroup", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|") + "|" + phone();
   let lastView = viewKey();
   window.addEventListener("hashchange", () => {
     const k = viewKey();
     if (k === lastView) { renderPanel(shown); return; }
     lastView = k;
     enqueue(async () => { show(shown); refreshUi(); });
+  });
+  window.addEventListener("resize", () => {
+    const k = viewKey();
+    if (k !== lastView) { lastView = k; enqueue(async () => { show(shown); refreshUi(); }); }
   });
   // A click on the board itself, not on a card or a column label, closes the panel too.
   wrap.addEventListener("click", ev => { if (!ev.target.closest(".car, .head .lbl") && hashList("sel").length) setHash("sel", []); });
@@ -1305,8 +1539,10 @@ if (!DATA) {
   let prev = null;
   try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { prev = null; }
   const older = prev && prev.version === DATA.version && prev.at < DATA.at ? prev : null;
-  if (older) {
-    if (moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; keepLast(); }
+  if (older && moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; keepLast(); }
+  // The lists have no animation: a phone opening on a newer snapshot just draws
+  // it, and keeps the change above for replay on the map.
+  if (older && !phone()) {
     // view() is what finds the foldable groups; run it now so "fold all" is in
     // the bar from the first frame, not added once the animation ends.
     view(DATA); renderControls(DATA);
