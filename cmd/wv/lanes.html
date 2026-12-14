@@ -45,6 +45,9 @@
   .car .pips i.no { background:var(--bad); }
   body.narrow .car { width:112px; }
   body.narrow .depot { width:96px; }
+  /* Slim: a phone-width layout. Cards and actor boxes take their width from setDensity. */
+  body.slim .car { width:var(--cw); }
+  body.slim .depot { width:var(--aw); }
   body.compact .car { height:22px; padding:3px 22px 3px 10px; border-radius:8px 11px 11px 8px; }
   body.compact .car::after { border-radius:0 11px 11px 0; width:12px; }
   body.compact .car .t { font-size:12px; }
@@ -532,7 +535,14 @@ const WIDTH = {
 };
 const compact = () => hashList("dense")[0] === "1";
 const narrow = () => hashList("narrow")[0] === "1";
-const QUEUE = 3;
+// How many cards sit side by side: in each waiting lane, in ready, and in an
+// agent's doing bay. Slim mode trims each (setDensity).
+let QUEUE = 3, RCOLS = 2, BCOLS = 2;
+// Slim is for narrow windows (split screens, a tablet, the phone's "map"): on by
+// itself below SLIM_BELOW pixels of window, or forced either way with slim=1 /
+// slim=0 in the fragment.
+const SLIM_BELOW = 900;
+const slim = () => { const h = hashList("slim")[0]; return h === "1" || (h !== "0" && window.innerWidth < SLIM_BELOW); };
 // TOP is where the zone names sit; above it the slanted column labels need room.
 // It is sized to the longest label (see headroom), set by geom.
 let TOP = 190;
@@ -540,8 +550,16 @@ let CH, ROW, TRACK, BAR, ACTOR, CW, COLW, AW;
 function setDensity() {
   ({ CH, ROW, TRACK, BAR, ACTOR } = DENSITY[compact() ? "compact" : "normal"]);
   ({ CW, COLW, AW } = WIDTH[narrow() ? "compact" : "normal"]);
+  const s = slim();
+  // One card across in ready and doing, two in a waiting lane, and cards at
+  // four fifths: the board is drawn the same, only with fewer, smaller cars.
+  [QUEUE, RCOLS, BCOLS] = s ? [2, 1, 1] : [3, 2, 2];
+  // Actor boxes keep their width: their second line ("claude agent · quiet") has no room to lose.
+  if (s) CW = Math.round(CW * 0.8);
+  document.body.style.setProperty("--cw", CW + "px"); document.body.style.setProperty("--aw", AW + "px");
   document.body.classList.toggle("compact", compact());
   document.body.classList.toggle("narrow", narrow());
+  document.body.classList.toggle("slim", s);
 }
 setDensity();
 // Height the slanted labels need above the zone names: a label rotated 36°
@@ -572,13 +590,14 @@ function geom(nCols, nRows, nDepots, top = 190) {
   G.GATE = G.WEST + 24 + QUEUE * (CW + 10) + 10;
   G.col = i => G.GATE + 26 + i * COLW;
   G.READY = Math.max(G.col(Math.max(nCols, 1) - 1) + 80, G.GATE + 150) + CW / 2;
-  G.READY2 = G.READY + CW + 10;
+  G.READY2 = RCOLS > 1 ? G.READY + CW + 10 : G.READY;
   G.MID = G.READY2 + CW / 2 + 28;
   G.BAY = G.MID + 28 + CW / 2;
-  G.BAY2 = G.BAY + CW + 10;
+  G.BAY2 = BCOLS > 1 ? G.BAY + CW + 10 : G.BAY;
   G.DEPOT = G.BAY2 + CW / 2 + 24;
-  G.EAST = G.DEPOT + AW + 26;
-  G.W = G.EAST + 24;
+  // Slim trims the margin right of the actors too.
+  G.EAST = G.DEPOT + AW + (RCOLS > 1 ? 26 : 16);
+  G.W = G.EAST + (RCOLS > 1 ? 24 : 14);
   G.rows = Math.max(nRows, nDepots, 3);
   // Bands put a pill on the rule above their first lane; the first band's
   // needs room below the zone names, so a banded board starts a little lower.
@@ -630,15 +649,16 @@ function layout(snap, G) {
     });
     if (lane.items.length > QUEUE) L.more.push({ x: G.WEST + 4, y: y - ROW / 2, n: lane.items.length - QUEUE + 1 });
   });
-  snap.ready.forEach((it, k) => { L.cars[it.id] = { x: k % 2 ? G.READY2 : G.READY, y: G.row(Math.floor(k / 2)), zone: "ready" }; L.items[it.id] = it; });
+  snap.ready.forEach((it, k) => { L.cars[it.id] = { x: k % RCOLS ? G.READY2 : G.READY, y: G.row(Math.floor(k / RCOLS)), zone: "ready" }; L.items[it.id] = it; });
   for (const d of snap.doing) d.items.forEach((it, i) => {
-    const pile = Math.max(0, i - 1), r = depotRow[d.agent] ?? 0;
-    L.cars[it.id] = { x: (i ? G.BAY2 : G.BAY) + pile * 6, y: G.row(r) - pile * 4 * ROW / 52, zone: "bay" }; L.items[it.id] = it;
+    // With one bay slot, every card past the first piles on it.
+    const pile = Math.max(0, i - (BCOLS - 1)), r = depotRow[d.agent] ?? 0;
+    L.cars[it.id] = { x: (i && BCOLS > 1 ? G.BAY2 : G.BAY) + pile * 6, y: G.row(r) - pile * 4 * ROW / 52, zone: "bay" }; L.items[it.id] = it;
   });
   for (const it of snap.done) L.items[it.id] ??= it;
   return L;
 }
-const rowsOf = s => Math.max(s.lanes.length, Math.ceil(s.ready.length / 2));
+const rowsOf = s => Math.max(s.lanes.length, Math.ceil(s.ready.length / RCOLS));
 
 // ---------- drawing ----------
 const stage = document.getElementById("stage"), wrap = document.getElementById("wrap");
@@ -994,11 +1014,15 @@ function sameRows(before) {
 // measures against that snapshot's time and not the page's load time.
 function setClock(s) { clockBase = { at: parseTime(s.at), wall: Date.now() }; }
 // ---------- phone ----------
-// Below PHONE_BELOW pixels the board is drawn as lists instead of the grid:
+// On a phone-sized screen the board is drawn as lists instead of the grid:
 // lanes become rows of fact chips with their cards under them. phone=1 or
 // phone=0 in the fragment forces it either way ("map" and "lists" switch).
 const PHONE_BELOW = 640;
-const phone = () => { const h = hashList("phone")[0]; return h === "1" || (h !== "0" && window.innerWidth < PHONE_BELOW); };
+// Phone-sized is narrower than PHONE_BELOW, or, on a touch screen, shorter than
+// it: a phone held sideways is wide enough for a cramped grid but not a usable one.
+const touch = matchMedia("(pointer: coarse)");
+const handheld = () => window.innerWidth < PHONE_BELOW || (touch.matches && window.innerHeight < PHONE_BELOW);
+const phone = () => { const h = hashList("phone")[0]; return h === "1" || (h !== "0" && handheld()); };
 const PTABS = ["now", "waiting", "you", "recent"];
 const ptab = () => { const t = hashList("tab")[0]; return PTABS.includes(t) ? t : "now"; };
 // On a narrow screen a fact keeps only what tells it apart: a person's facts
@@ -1153,8 +1177,8 @@ function renderPhone(raw) {
 // The header's switch between the lists and the grid, shown only where the
 // lists are the default, so a wide window never sees it.
 function phoneSwitch() {
-  const b = document.getElementById("tomap"), narrowWin = window.innerWidth < PHONE_BELOW;
-  b.hidden = !narrowWin;
+  const b = document.getElementById("tomap");
+  b.hidden = !handheld();
   b.textContent = phone() ? "map ↗" : "← lists";
   b.title = phone() ? "the full board, as a grid" : "back to the lists";
   b.onclick = () => setHash("phone", [phone() ? "0" : "1"]);
@@ -1517,9 +1541,10 @@ if (!DATA) {
   });
   // `wv board --serve` adds live.js, which feeds new snapshots through this.
   // Groups and filters redraw the board; selecting an item only opens the panel.
-  // phone() is in the key itself, not just its fragment value, so crossing
-  // the width by resizing redraws too; tab and pgroup are the lists' own view.
-  const viewKey = () => ["open", "sort", "rev", "band", "bfold", "dense", "narrow", "phone", "tab", "pgroup", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|") + "|" + phone();
+  // phone() and slim() are in the key themselves, not just their fragment
+  // values, so crossing a width by resizing redraws too; tab and pgroup are the
+  // lists' own view.
+  const viewKey = () => ["open", "sort", "rev", "band", "bfold", "dense", "narrow", "slim", "phone", "tab", "pgroup", ...Object.keys(DIMS)].map(k => hashParts()[k] || "").join("|") + "|" + phone() + slim();
   let lastView = viewKey();
   window.addEventListener("hashchange", () => {
     const k = viewKey();
