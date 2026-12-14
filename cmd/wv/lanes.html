@@ -1022,8 +1022,9 @@ function prow(it, right) {
 // answer settles it for every item that asked. Most-releasing first, then oldest.
 function questions(raw) {
   const col = Object.fromEntries(raw.columns.map(c => [c.fact, c])), by = {};
-  for (const it of raw.lanes.flatMap(l => l.items)) for (const w of it.waits) {
-    if (w.met || !w.fact.startsWith("user:")) continue;
+  for (const it of raw.lanes.flatMap(l => l.items)) for (const w of it.waits || []) {
+    // A declined wait is not an open question, as everywhere else on the board.
+    if (w.met || w.declined || !w.fact.startsWith("user:")) continue;
     const q = by[w.fact] ??= { fact: w.fact, ask: "", items: [], c: col[w.fact] || {} };
     q.ask ||= w.ask || ""; q.items.push(it);
   }
@@ -1042,7 +1043,7 @@ function renderPhone(raw) {
   const qs = questions(raw), stuck = raw.columns.filter(c => c.orphan || c.dead), rec = recentOf(raw);
   const nWait = raw.lanes.reduce((n, l) => n + l.items.length, 0), nDoing = raw.doing.reduce((n, d) => n + d.items.length, 0);
   const sum = make("div", "psum");
-  sum.append(make("b", "you", qs.length), ` question${qs.length === 1 ? "" : "s"} for ${people.length === 1 ? "you" : "people"} · `,
+  sum.append(make("b", "you", qs.length), ` question${qs.length === 1 ? "" : "s"} for ${people.length > 1 ? "people" : "you"} · `,
     make("b", "", raw.ready.length), " ready · ", make("b", "", nDoing), " doing · ", make("b", "", raw.done.length), " done");
   if (stuck.length) sum.append(" · ", make("b", "bad", stuck.length), " stuck");
   root.appendChild(sum);
@@ -1459,7 +1460,8 @@ function show(snap) {
   phoneSwitch();
   if (phone()) {
     // Hues come from the actors' order, which placing the depots sets.
-    placeDepots([snap]); renderPhone(snap); phoneSnap = snap;
+    // Ages count from the snapshot's time, as on the grid, not from when the page opened.
+    setClock(snap); placeDepots([snap]); renderPhone(snap); phoneSnap = snap;
     // The grid is not on screen: the next grid drawing starts afresh.
     drawn = null; stage.replaceChildren(); for (const k of Object.keys(el)) delete el[k];
     return;
@@ -1489,7 +1491,8 @@ if (!DATA) {
   // dropped while the header still said "live".
   const enqueue = job => (queue = queue.then(async () => { btn.disabled = true; try { await job(); } finally { btn.disabled = false; } })
     .catch(err => console.error("weave lanes:", err)));
-  btn.onclick = () => last && enqueue(() => transition(last.from, last.to));
+  // Replay animates the grid; the lists have nothing to animate (its button is hidden there, this covers the r key).
+  btn.onclick = () => last && !phone() && enqueue(() => transition(last.from, last.to));
   // The last change also goes in this tab's sessionStorage, so a reload, or
   // two, keeps the replay while the board has not moved since.
   const LAST = KEY + ":last";
@@ -1536,8 +1539,10 @@ if (!DATA) {
   let prev = null;
   try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { prev = null; }
   const older = prev && prev.version === DATA.version && prev.at < DATA.at ? prev : null;
-  if (older) {
-    if (moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; keepLast(); }
+  if (older && moved(older, DATA)) { last = { from: older, to: DATA }; btn.hidden = false; keepLast(); }
+  // The lists have no animation: a phone opening on a newer snapshot just draws
+  // it, and keeps the change above for replay on the map.
+  if (older && !phone()) {
     // view() is what finds the foldable groups; run it now so "fold all" is in
     // the bar from the first frame, not added once the animation ends.
     view(DATA); renderControls(DATA);
