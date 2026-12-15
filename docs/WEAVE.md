@@ -339,7 +339,7 @@ wv who <fact>
 wv orphans
 wv observe
 wv board [--json | --lanes] [-o file] [--since duration]
-wv board --serve [--addr host:port] [--since duration] [--answer]
+wv board --serve [--addr host:port] [--since duration] [--answer [--whois LOGIN=HANDLE]...]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
 wv env
@@ -427,12 +427,23 @@ wv help agent
   is the server's actor, which must be a person (`user:<handle>`); it answers
   only `user:<handle>:…` facts, never on someone's behalf and never another
   kind of fact. It is refused on a non-loopback address, since anyone who
-  could reach the port could answer as you. The Host check stops DNS
+  could reach the port could answer as you, unless `--whois` says who each
+  caller is (below). The Host check stops DNS
   rebinding but not a cross-site form post, so each run makes a random token
   that only the served page carries, and `POST /answer` takes it in a header,
   which a cross-site form cannot set, and also refuses a foreign `Origin`.
   The answering code is in the script only the server links in, so a board
   written to a file still sends nothing.
+- `--whois LOGIN=HANDLE` (with `--answer`, repeatable) answers off loopback,
+  on a Tailscale tailnet: `--addr` is the machine's tailnet IP. Each request
+  is identified by asking tailscaled who is at its remote address
+  (`tailscale whois --json`, cached a minute), so nothing the client sends
+  names it; a request from `LOGIN` answers as `user:HANDLE`, only that
+  person's own facts. A login not given, a tagged device, or a failed lookup
+  gets a read-only page. The Host check here accepts only the listener's IP,
+  a `*.ts.net` name or a bare machine name. `tailscale serve` is not used:
+  on macOS it can only proxy to localhost, and its identity headers would be
+  trusted from anything else that reached the port.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
   that they never take leases is a rule for the agent, not a check.
 - `done` and `assert` print what they asserted and which items they woke.
