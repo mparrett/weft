@@ -363,13 +363,18 @@ func cmdBoard(e *env, args []string) int {
 	since := fs.Duration("since", defaultBoardSince, "how far back done items and settled facts go")
 	lanes := fs.Bool("lanes", false, "write the lanes page instead of the plain one (default file: lanes.html)")
 	serve := fs.Bool("serve", false, "serve the lanes page live instead of writing a file; Ctrl-C stops")
-	answer := fs.Bool("answer", false, "with --serve, let the page answer your own user: facts, as you (loopback only)")
+	answer := fs.Bool("answer", false, "with --serve, let the page answer your own user: facts, as you (loopback only, unless --whois)")
 	addr := fs.String("addr", "127.0.0.1:0", "with --serve, the `host:port` to listen on (port 0 picks a free one)")
+	var whoisPairs []string
+	fs.Func("whois", "with --answer on a tailnet `LOGIN=HANDLE`: a request from that tailnet login (as `tailscale whois` names it) answers as user:HANDLE; repeat for each person", func(v string) error {
+		whoisPairs = append(whoisPairs, v)
+		return nil
+	})
 	if code, ok := parseFlags(e, fs, args); !ok {
 		return code
 	}
-	if fs.NArg() > 0 || *since <= 0 || (*asJSON && *lanes) || (*serve && (*asJSON || *lanes || *out != "")) || (*answer && !*serve) {
-		fmt.Fprintln(e.stderr, "usage: wv board [--json | --lanes] [-o file] [--since duration]\n       wv board --serve [--addr host:port] [--since duration] [--answer]")
+	if fs.NArg() > 0 || *since <= 0 || (*asJSON && *lanes) || (*serve && (*asJSON || *lanes || *out != "")) || (*answer && !*serve) || (len(whoisPairs) > 0 && !*answer) {
+		fmt.Fprintln(e.stderr, "usage: wv board [--json | --lanes] [-o file] [--since duration]\n       wv board --serve [--addr host:port] [--since duration] [--answer [--whois LOGIN=HANDLE]...]")
 		return exitUsage
 	}
 	addrSet := false
@@ -379,7 +384,15 @@ func cmdBoard(e *env, args []string) int {
 		return exitUsage
 	}
 	if *serve {
-		return runServe(e, *addr, *since, *answer)
+		var whois map[string]string
+		if len(whoisPairs) > 0 {
+			var err error
+			if whois, err = parseWhois(whoisPairs); err != nil {
+				fmt.Fprintf(e.stderr, "wv board: %v\n", err)
+				return exitUsage
+			}
+		}
+		return runServe(e, *addr, *since, *answer, whois)
 	}
 	st, _, code := e.readState(*asJSON)
 	if st == nil {

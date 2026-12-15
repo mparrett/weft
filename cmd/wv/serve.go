@@ -14,8 +14,10 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -54,6 +56,141 @@ type boardServer struct {
 	// the same browser from posting there: the Host check cannot, since a
 	// cross-site form post arrives with this server's own Host.
 	answerAs, token string
+	// whois is set only by --whois, for answering off loopback: tailnet login
+	// to the person ("user:<handle>") a request from it answers as. Who sent a
+	// request is asked of tailscaled (lookup) by its remote address, so nothing
+	// the client sends names it. A login not in the map gets a read-only page.
+	whois  map[string]string
+	lookup func(ctx context.Context, remote string) (login string, err error)
+	// host is the listener's own IP and dnsName this machine's MagicDNS name
+	// (no trailing dot): the only Host values whois mode accepts.
+	host, dnsName string
+	mu            sync.Mutex
+	known         map[string]whoisSeen
+}
+
+// whoisSeen is a cached lookup: a phone's page polls every few seconds, and
+// each lookup is a process.
+type whoisSeen struct {
+	login string
+	at    time.Time
+}
+
+const whoisFor = time.Minute
+
+// answerer is the person a request may answer as, or "" if none.
+func (s *boardServer) answerer(r *http.Request) string {
+	if s.whois == nil {
+		return s.answerAs
+	}
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return ""
+	}
+	s.mu.Lock()
+	seen, ok := s.known[ip]
+	s.mu.Unlock()
+	if !ok || time.Since(seen.at) > whoisFor {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		login, err := s.lookup(ctx, r.RemoteAddr)
+		if err != nil {
+			// Not cached: a failed lookup (tailscaled restarting) is retried next time.
+			return ""
+		}
+		seen = whoisSeen{login: login, at: time.Now()}
+		s.mu.Lock()
+		s.known[ip] = seen
+		s.mu.Unlock()
+	}
+	return s.whois[strings.ToLower(seen.login)]
+}
+
+// tailscaleWhois asks tailscaled who is at remote (ip:port).
+func tailscaleWhois(ctx context.Context, remote string) (string, error) {
+	out, err := exec.CommandContext(ctx, "tailscale", "whois", "--json", remote).Output()
+	if err != nil {
+		return "", err
+	}
+	var who struct {
+		Node struct {
+			Tags       []string `json:"Tags"`
+			Addresses  []string `json:"Addresses"`
+			AllowedIPs []string `json:"AllowedIPs"`
+		} `json:"Node"`
+		UserProfile struct {
+			LoginName string `json:"LoginName"`
+		} `json:"UserProfile"`
+	}
+	if err := json.Unmarshal(out, &who); err != nil {
+		return "", err
+	}
+	// A tagged device is a server, not a person, whatever user it was set up by.
+	if len(who.Node.Tags) > 0 || who.UserProfile.LoginName == "" {
+		return "", errors.New("not a person's device")
+	}
+	// Identity is per device. A device that routes for others (a subnet
+	// router, an exit node) passes their traffic as its own, under its
+	// owner's login, so it names no one.
+	own := map[string]bool{}
+	for _, a := range who.Node.Addresses {
+		own[a] = true
+	}
+	for _, a := range who.Node.AllowedIPs {
+		if !own[a] {
+			return "", errors.New("a device that routes for others")
+		}
+	}
+	return who.UserProfile.LoginName, nil
+}
+
+// tailnetHost reports whether a request's Host is this machine's tailnet IP
+// or its full MagicDNS name. A page on any other name that has re-pointed
+// itself at this address (DNS rebinding) must not read the board, or it could
+// read the token and answer as whoever's browser it runs in. That rules out
+// bare machine names too: a network's search domain can resolve one to a
+// name an attacker controls, and other *.ts.net names belong to other tailnets.
+func tailnetHost(hostport, ip, dnsName string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if a := net.ParseIP(host); a != nil {
+		return a.String() == ip
+	}
+	return host != "" && host == dnsName
+}
+
+// tailscaleSelf asks tailscaled for this machine's MagicDNS name.
+func tailscaleSelf() (string, error) {
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	if err != nil {
+		return "", err
+	}
+	var st struct {
+		Self struct {
+			DNSName string `json:"DNSName"`
+		} `json:"Self"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSuffix(st.Self.DNSName, ".")), nil
+}
+
+// parseWhois reads --whois LOGIN=HANDLE values into login -> "user:<handle>".
+func parseWhois(pairs []string) (map[string]string, error) {
+	m := map[string]string{}
+	for _, p := range pairs {
+		login, handle, ok := strings.Cut(p, "=")
+		login, handle = strings.ToLower(strings.TrimSpace(login)), strings.TrimPrefix(strings.TrimSpace(handle), "user:")
+		if f := weave.ParseFact("user:" + handle + ":x"); !ok || login == "" || handle == "" || f.Kind != weave.KindUser || f.Handle != handle {
+			return nil, fmt.Errorf("--whois %q: want LOGIN=HANDLE, e.g. alex@example.com=alex", p)
+		}
+		m[login] = "user:" + handle
+	}
+	return m, nil
 }
 
 // snapshot builds the board and its ETag. The tag hashes the snapshot with
@@ -85,7 +222,11 @@ func (s *boardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this board answers only on localhost", http.StatusForbidden)
 		return
 	}
-	if r.URL.Path == "/answer" && s.answerAs != "" {
+	if s.whois != nil && !tailnetHost(r.Host, s.host, s.dnsName) {
+		http.Error(w, "this board answers only on its tailnet names", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == "/answer" && (s.answerAs != "" || s.whois != nil) {
 		s.answer(w, r)
 		return
 	}
@@ -145,7 +286,7 @@ func (s *boardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// not replay what the page already shows.
 		tagAttr := html.EscapeString(tag)
 		page = bytes.Replace(page, []byte("</body>"),
-			[]byte(`<script src="live.js" data-etag="`+tagAttr+`"`+s.answerAttrs()+`></script>`+"\n</body>"), 1)
+			[]byte(`<script src="live.js" data-etag="`+tagAttr+`"`+s.answerAttrs(s.answerer(r))+`></script>`+"\n</body>"), 1)
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	}
@@ -166,7 +307,7 @@ func loopbackHost(hostport string) bool {
 }
 
 // runServe serves the board on addr until interrupted.
-func runServe(e *env, addr string, since time.Duration, answer bool) int {
+func runServe(e *env, addr string, since time.Duration, answer bool, whois map[string]string) int {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "wv board: %v\n", err)
@@ -174,13 +315,39 @@ func runServe(e *env, addr string, since time.Duration, answer bool) int {
 	}
 	tcp, _ := ln.Addr().(*net.TCPAddr)
 	bs := &boardServer{e: e, since: since, loopback: tcp != nil && tcp.IP.IsLoopback()}
-	if answer {
-		// Anyone who can reach a non-loopback listener could answer as you.
-		if !bs.loopback {
+	if tcp != nil {
+		bs.host = tcp.IP.String()
+	}
+	if whois != nil {
+		// Off loopback, each answerer is whoever tailscaled says sent the request.
+		if bs.loopback || tcp == nil || tcp.IP.IsUnspecified() {
 			_ = ln.Close()
-			fmt.Fprintln(e.stderr, "wv board: --answer serves only on a loopback address")
+			fmt.Fprintln(e.stderr, "wv board: --whois is for answering off loopback: give --addr your tailnet IP and a port")
 			return exitUsage
 		}
+		if _, err := exec.LookPath("tailscale"); err != nil {
+			_ = ln.Close()
+			fmt.Fprintln(e.stderr, "wv board: --whois needs the tailscale command, to ask who sent each answer")
+			return exitUsage
+		}
+		name, err := tailscaleSelf()
+		if err != nil {
+			_ = ln.Close()
+			fmt.Fprintf(e.stderr, "wv board: --whois could not ask tailscale for this machine's name: %v\n", err)
+			return exitUsage
+		}
+		bs.dnsName, bs.whois, bs.lookup, bs.known = name, whois, tailscaleWhois, map[string]whoisSeen{}
+	}
+	if answer {
+		// Anyone who can reach a non-loopback listener could answer as you,
+		// unless --whois says who each of them is.
+		if !bs.loopback && whois == nil {
+			_ = ln.Close()
+			fmt.Fprintln(e.stderr, "wv board: --answer serves only on a loopback address, or on your tailnet with --whois LOGIN=HANDLE")
+			return exitUsage
+		}
+	}
+	if answer && whois == nil {
 		dir, _, err := resolveHome()
 		if err != nil {
 			_ = ln.Close()
@@ -192,12 +359,15 @@ func runServe(e *env, addr string, since time.Duration, answer bool) int {
 			fmt.Fprintf(e.stderr, "wv board: --answer answers as you, and you are %s, not a person; run it as WEAVE_ACTOR=user:<you>\n", who)
 			return exitUsage
 		}
+		bs.answerAs = who
+	}
+	if answer {
 		var raw [16]byte
 		if _, err := rand.Read(raw[:]); err != nil {
 			_ = ln.Close()
 			return fail(e, exitStore, false, err)
 		}
-		bs.answerAs, bs.token = who, hex.EncodeToString(raw[:])
+		bs.token = hex.EncodeToString(raw[:])
 	}
 	// A store that cannot be read fails here, once, rather than on every poll.
 	if _, _, err := bs.snapshot(); err != nil {
@@ -243,13 +413,13 @@ func runServe(e *env, addr string, since time.Duration, answer bool) int {
 	return exitOK
 }
 
-// answerAttrs hands the page what its answer buttons need, only when this
-// server answers: whose facts it may answer, and the token.
-func (s *boardServer) answerAttrs() string {
-	if s.answerAs == "" {
+// answerAttrs hands the page what its answer buttons need, only to someone
+// who may answer: whose facts they may answer, and the token.
+func (s *boardServer) answerAttrs(who string) string {
+	if who == "" {
 		return ""
 	}
-	return ` data-answer-as="` + html.EscapeString(s.answerAs) + `" data-token="` + s.token + `"`
+	return ` data-answer-as="` + html.EscapeString(who) + `" data-token="` + s.token + `"`
 }
 
 // answer is POST /answer: {"fact", "text", "no"}, the board's form of
@@ -295,8 +465,13 @@ func (s *boardServer) answer(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, err.Error())
 		return
 	}
-	if p := weave.ParseFact(fact); p.Kind != weave.KindUser || "user:"+p.Handle != s.answerAs {
-		refuse(http.StatusForbidden, fmt.Sprintf("%s is not %s's to answer", fact, s.answerAs))
+	who := s.answerer(r)
+	if who == "" {
+		refuse(http.StatusForbidden, "this board does not know who you are: answering needs a tailnet login it was given with --whois")
+		return
+	}
+	if p := weave.ParseFact(fact); p.Kind != weave.KindUser || "user:"+p.Handle != who {
+		refuse(http.StatusForbidden, fmt.Sprintf("%s is not %s's to answer", fact, who))
 		return
 	}
 	sto, _, err := openStore()
@@ -305,7 +480,7 @@ func (s *boardServer) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.e.now()
-	st, before, already, err := recordAnswer(s.e, sto, fact, text, req.No, "", s.answerAs, now)
+	st, before, already, err := recordAnswer(s.e, sto, fact, text, req.No, "", who, now)
 	if err != nil {
 		// Only what the log's rules refuse is the caller's conflict; a store
 		// that cannot be written is the server's failure.
