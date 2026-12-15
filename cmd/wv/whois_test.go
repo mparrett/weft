@@ -16,7 +16,7 @@ import (
 func whoisRunner(t *testing.T, r *runner, logins map[string]string) *boardServer {
 	t.Helper()
 	s := serveRunner(t, r)
-	s.loopback, s.host, s.token = false, "100.64.0.1", "t0k"
+	s.loopback, s.host, s.dnsName, s.token = false, "100.64.0.1", "box.tail1234.ts.net", "t0k"
 	s.whois = map[string]string{"alex@example.com": "user:alex", "sam@example.com": "user:sam"}
 	s.known = map[string]whoisSeen{}
 	s.lookup = func(_ context.Context, remote string) (string, error) {
@@ -49,7 +49,7 @@ func TestServeAnswerByWhois(t *testing.T) {
 	})
 	page := func(remote string) string {
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, from(remote, "box", httptest.NewRequest(http.MethodGet, "/", nil)))
+		s.ServeHTTP(w, from(remote, "100.64.0.1:4223", httptest.NewRequest(http.MethodGet, "/", nil)))
 		return w.Body.String()
 	}
 	answer := func(remote, body string) *httptest.ResponseRecorder {
@@ -88,22 +88,24 @@ func TestServeAnswerByWhois(t *testing.T) {
 	}
 }
 
-// Off loopback the board answers only on its tailnet names, so a page on
-// another name rebound to this address cannot read the token.
+// Off loopback the board answers only on its tailnet IP and its own full
+// MagicDNS name, so a page on another name rebound to this address cannot
+// read the token: not a bare name (a search domain can resolve it elsewhere),
+// and not another tailnet's *.ts.net name.
 func TestWhoisHost(t *testing.T) {
 	for host, want := range map[string]bool{
-		"100.64.0.1":            true,
-		"100.64.0.1:4223":       true,
-		"box":                   true,
-		"box:4223":              true,
-		"box.tail1234.ts.net.":  true,
-		"100.64.0.2":            false,
-		"evil.example":          false,
-		"evil.example:4223":     false,
-		"box.tail1234.ts.net.x": false,
-		"":                      false,
+		"100.64.0.1":                true,
+		"100.64.0.1:4223":           true,
+		"box.tail1234.ts.net":       true,
+		"BOX.tail1234.ts.net.:4223": true,
+		"box":                       false,
+		"wpad:4223":                 false,
+		"other.tail9999.ts.net":     false,
+		"100.64.0.2":                false,
+		"evil.example":              false,
+		"":                          false,
 	} {
-		if got := tailnetHost(host, "100.64.0.1"); got != want {
+		if got := tailnetHost(host, "100.64.0.1", "box.tail1234.ts.net"); got != want {
 			t.Errorf("tailnetHost(%q) = %v, want %v", host, got, want)
 		}
 	}
@@ -133,13 +135,15 @@ func TestParseWhois(t *testing.T) {
 }
 
 // tailscaleWhois reads the login out of `tailscale whois --json`, and refuses
-// a tagged device: it is a server, not a person.
+// a tagged device (a server, not a person) and a device that routes for
+// others (their traffic arrives as its own).
 func TestTailscaleWhois(t *testing.T) {
 	dir := t.TempDir()
 	fake := `#!/bin/sh
 case "$3" in
-  100.64.0.2:*) echo '{"Node":{"Tags":null},"UserProfile":{"LoginName":"alex@example.com"}}' ;;
+  100.64.0.2:*) echo '{"Node":{"Tags":null,"Addresses":["100.64.0.2/32"],"AllowedIPs":["100.64.0.2/32"]},"UserProfile":{"LoginName":"alex@example.com"}}' ;;
   100.64.0.5:*) echo '{"Node":{"Tags":["tag:server"]},"UserProfile":{"LoginName":"tagged-devices"}}' ;;
+  100.64.0.6:*) echo '{"Node":{"Addresses":["100.64.0.6/32"],"AllowedIPs":["100.64.0.6/32","192.168.1.0/24"]},"UserProfile":{"LoginName":"alex@example.com"}}' ;;
   *) echo 'no such peer' >&2; exit 1 ;;
 esac
 `
@@ -150,7 +154,8 @@ esac
 	if login, err := tailscaleWhois(context.Background(), "100.64.0.2:5000"); err != nil || login != "alex@example.com" {
 		t.Errorf("a person: %q %v", login, err)
 	}
-	for _, remote := range []string{"100.64.0.5:5000", "100.64.0.9:5000"} {
+	// a tagged server, a subnet router owned by alex, and no peer at all
+	for _, remote := range []string{"100.64.0.5:5000", "100.64.0.6:5000", "100.64.0.9:5000"} {
 		if login, err := tailscaleWhois(context.Background(), remote); err == nil {
 			t.Errorf("%s: %q, want an error", remote, login)
 		}

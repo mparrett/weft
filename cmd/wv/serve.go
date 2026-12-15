@@ -62,10 +62,11 @@ type boardServer struct {
 	// the client sends names it. A login not in the map gets a read-only page.
 	whois  map[string]string
 	lookup func(ctx context.Context, remote string) (login string, err error)
-	// host is the listener's own IP, one of the Host values whois mode accepts.
-	host  string
-	mu    sync.Mutex
-	known map[string]whoisSeen
+	// host is the listener's own IP and dnsName this machine's MagicDNS name
+	// (no trailing dot): the only Host values whois mode accepts.
+	host, dnsName string
+	mu            sync.Mutex
+	known         map[string]whoisSeen
 }
 
 // whoisSeen is a cached lookup: a phone's page polls every few seconds, and
@@ -113,7 +114,9 @@ func tailscaleWhois(ctx context.Context, remote string) (string, error) {
 	}
 	var who struct {
 		Node struct {
-			Tags []string `json:"Tags"`
+			Tags       []string `json:"Tags"`
+			Addresses  []string `json:"Addresses"`
+			AllowedIPs []string `json:"AllowedIPs"`
 		} `json:"Node"`
 		UserProfile struct {
 			LoginName string `json:"LoginName"`
@@ -126,24 +129,54 @@ func tailscaleWhois(ctx context.Context, remote string) (string, error) {
 	if len(who.Node.Tags) > 0 || who.UserProfile.LoginName == "" {
 		return "", errors.New("not a person's device")
 	}
+	// Identity is per device. A device that routes for others (a subnet
+	// router, an exit node) passes their traffic as its own, under its
+	// owner's login, so it names no one.
+	own := map[string]bool{}
+	for _, a := range who.Node.Addresses {
+		own[a] = true
+	}
+	for _, a := range who.Node.AllowedIPs {
+		if !own[a] {
+			return "", errors.New("a device that routes for others")
+		}
+	}
 	return who.UserProfile.LoginName, nil
 }
 
-// tailnetHost reports whether a request's Host is one a tailnet uses for this
-// machine: its IP, a MagicDNS name (*.ts.net) or a bare machine name. A page
-// on any other name that has re-pointed itself at this address (DNS
-// rebinding) must not read the board, or it could read the token and answer
-// as whoever's browser it runs in.
-func tailnetHost(hostport, self string) bool {
+// tailnetHost reports whether a request's Host is this machine's tailnet IP
+// or its full MagicDNS name. A page on any other name that has re-pointed
+// itself at this address (DNS rebinding) must not read the board, or it could
+// read the token and answer as whoever's browser it runs in. That rules out
+// bare machine names too: a network's search domain can resolve one to a
+// name an attacker controls, and other *.ts.net names belong to other tailnets.
+func tailnetHost(hostport, ip, dnsName string) bool {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
 	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.String() == self
+	if a := net.ParseIP(host); a != nil {
+		return a.String() == ip
 	}
-	return strings.HasSuffix(host, ".ts.net") || (host != "" && !strings.Contains(host, "."))
+	return host != "" && host == dnsName
+}
+
+// tailscaleSelf asks tailscaled for this machine's MagicDNS name.
+func tailscaleSelf() (string, error) {
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	if err != nil {
+		return "", err
+	}
+	var st struct {
+		Self struct {
+			DNSName string `json:"DNSName"`
+		} `json:"Self"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSuffix(st.Self.DNSName, ".")), nil
 }
 
 // parseWhois reads --whois LOGIN=HANDLE values into login -> "user:<handle>".
@@ -189,7 +222,7 @@ func (s *boardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this board answers only on localhost", http.StatusForbidden)
 		return
 	}
-	if s.whois != nil && !tailnetHost(r.Host, s.host) {
+	if s.whois != nil && !tailnetHost(r.Host, s.host, s.dnsName) {
 		http.Error(w, "this board answers only on its tailnet names", http.StatusForbidden)
 		return
 	}
@@ -297,7 +330,13 @@ func runServe(e *env, addr string, since time.Duration, answer bool, whois map[s
 			fmt.Fprintln(e.stderr, "wv board: --whois needs the tailscale command, to ask who sent each answer")
 			return exitUsage
 		}
-		bs.whois, bs.lookup, bs.known = whois, tailscaleWhois, map[string]whoisSeen{}
+		name, err := tailscaleSelf()
+		if err != nil {
+			_ = ln.Close()
+			fmt.Fprintf(e.stderr, "wv board: --whois could not ask tailscale for this machine's name: %v\n", err)
+			return exitUsage
+		}
+		bs.dnsName, bs.whois, bs.lookup, bs.known = name, whois, tailscaleWhois, map[string]whoisSeen{}
 	}
 	if answer {
 		// Anyone who can reach a non-loopback listener could answer as you,

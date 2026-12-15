@@ -439,9 +439,13 @@ wv help agent
   is identified by asking tailscaled who is at its remote address
   (`tailscale whois --json`, cached a minute), so nothing the client sends
   names it; a request from `LOGIN` answers as `user:HANDLE`, only that
-  person's own facts. A login not given, a tagged device, or a failed lookup
-  gets a read-only page. The Host check here accepts only the listener's IP,
-  a `*.ts.net` name or a bare machine name. `tailscale serve` is not used:
+  person's own facts. Identity is per device: a device answers as its
+  owner, so one that routes for others (a subnet router, an exit node) is
+  refused, as are a tagged device, a login not given, and a failed lookup;
+  they get a read-only page. The Host check here accepts only the listener's
+  IP and this machine's full MagicDNS name (`tailscale status`), not a bare
+  machine name, which a network's search domain could resolve elsewhere:
+  open the board at `http://<machine>.<tailnet>.ts.net:<port>/` to answer. `tailscale serve` is not used:
   on macOS it can only proxy to localhost, and its identity headers would be
   trusted from anything else that reached the port.
 - Subagents share their parent's session id, so `wv` cannot tell them apart;
