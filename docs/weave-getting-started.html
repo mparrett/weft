@@ -227,7 +227,8 @@ answers as themselves, and only their own questions:</p>
 <span class="out">serving the board at http://100.64.0.1:4223/ (plain: /plain, data: /board.json); Ctrl-C stops</span></code></pre>
 <p>Open it at the machine's full name,
 <code>http://box.tail1234.ts.net:4223/</code>, or its tailnet IP; a bare
-<code>http://box:4223/</code> shows the board but cannot answer. Repeat
+<code>http://box:4223/</code> is refused, since another network could resolve
+that name to someone else's page. Repeat
 <code>--whois</code> for each person. Anyone else on the tailnet gets the board
 read-only (WEAVE.md, <code>--whois</code>).</p>
 <p>Plain <code>wv board</code> writes the same snapshot as tables, and
