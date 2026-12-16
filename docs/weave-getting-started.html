@@ -215,7 +215,22 @@ changed. Or keep it live:</p>
 <p>Add <code>--answer</code> and the panel lets you answer your own questions
 there: a box under each one, then yes or no. A no needs its reason, as with
 <code>wv answer --no</code>. It only works on localhost, and only for the person
-the board runs as.</p>
+the board runs as, unless you serve it on a tailnet.</p>
+<h3>Answering from another device on your tailnet</h3>
+<p>With <a href="https://tailscale.com">Tailscale</a>, serve the board on this
+machine's tailnet IP and tell it which tailnet login is which person. Each
+request is checked with <code>tailscale whois</code>, so whoever opens it
+answers as themselves, and only their own questions:</p>
+<pre><code><span class="cmd">$ tailscale whois --json 100.64.0.1:1 | grep LoginName</span>
+<span class="out">    "LoginName": "you@example.com",</span>
+<span class="cmd">$ wv board --serve --answer --addr 100.64.0.1:4223 --whois you@example.com=you</span>
+<span class="out">serving the board at http://100.64.0.1:4223/ (plain: /plain, data: /board.json); Ctrl-C stops</span></code></pre>
+<p>Open it at the machine's full name,
+<code>http://box.tail1234.ts.net:4223/</code>, or its tailnet IP; a bare
+<code>http://box:4223/</code> is refused, since another network could resolve
+that name to someone else's page. Repeat
+<code>--whois</code> for each person. Anyone else on the tailnet gets the board
+read-only (WEAVE.md, <code>--whois</code>).</p>
 <p>Plain <code>wv board</code> writes the same snapshot as tables, and
 <code>wv board --json</code> prints it as data (WEAVE.md §5).</p>
 
