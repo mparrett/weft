@@ -671,11 +671,20 @@ function layout(snap, G) {
       ...(lane.hidden ? { n: lane.counts[f] || 0, share: (lane.counts[f] || 0) / lane.folded } : {}) };
     // A folded band's items, as pills back from the gate, as far as they fit.
     if (lane.hidden) {
-      const PH = BAR - 4, PW = Math.max(PH + 6, compact() ? 40 : 46), gap = 6;
-      const room = G.GATE - 16 - (G.WEST + 14), fit = Math.max(1, Math.floor((room + gap) / (PW + gap)));
-      const shown = lane.hidden.length > fit ? lane.hidden.slice(0, fit - 1) : lane.hidden;
+      const PH = BAR - 4, PW = Math.max(PH + 6, compact() ? 40 : 46), gap = 6, NOTE = 62;
+      // The band's name sits over the top of its row; in compact rows it
+      // reaches down into the pills, so there they stop where the name ends.
+      let left = G.WEST + 14;
+      if (y - ROW / 2 + 8.5 > y - PH / 2 + 3) {
+        const name = "▸ " + BANDS[bandOf()].show(lane.band) + " · " + lane.folded + " hidden";
+        left += measure("11.5px " + getComputedStyle(document.body).fontFamily, name) + name.length * 0.46 + 18;
+      }
+      const room = G.GATE - 16 - left, slots = n => Math.max(0, Math.floor((n + gap) / (PW + gap)));
+      // All of them if they fit; otherwise as many as leave room for the "+N hidden" note.
+      const fit = slots(room) >= lane.hidden.length ? lane.hidden.length : slots(room - NOTE - gap);
+      const shown = lane.hidden.slice(0, fit);
       shown.forEach((it, i) => L.pills.push({ it, x: G.GATE - 16 - PW / 2 - i * (PW + gap), y, w: PW, h: PH }));
-      if (shown.length < lane.hidden.length) L.more.push({ x: G.GATE - 16 - shown.length * (PW + gap) - 62, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
+      if (shown.length < lane.hidden.length) L.more.push({ x: G.GATE - 16 - shown.length * (PW + gap) - NOTE, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
     }
     lane.items.forEach((it, i) => {
       // Past the third car a lane piles up; the pile is counted, not spread out.
