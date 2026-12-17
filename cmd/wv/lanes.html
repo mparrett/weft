@@ -481,6 +481,12 @@ function bandValues() {
   if (bd && raw) for (const l of raw.lanes) for (const it of l.items) out[BANDS[bd].of(it)] = 1;
   return out;
 }
+// A band's name as its label shows it; layout() measures it too.
+function bandName(lanes, l) {
+  const n = lanes.filter(x => x.band === l.band).reduce((k, x) => k + (x.folded ?? x.items.length), 0);
+  return (l.folded != null ? "▸ " : "▾ ") + BANDS[bandOf()].show(l.band) + " · " + n + (l.folded != null ? " hidden" : "");
+}
+const bandNameWidth = t => measure("11.5px " + getComputedStyle(document.body).fontFamily, t) + t.length * 0.46 + 18;
 // The band labels: a rule and a name over the first lane of each band, in a
 // layer of their own, redrawn whenever the board is.
 function drawBands(raw = drawn && drawn.snap, G = drawn && drawn.G) {
@@ -493,8 +499,7 @@ function drawBands(raw = drawn && drawn.snap, G = drawn && drawn.G) {
   v.lanes.forEach((l, r) => {
     if (l.band === prev) return;
     prev = l.band;
-    const n = v.lanes.filter(x => x.band === l.band).reduce((k, x) => k + (x.folded ?? x.items.length), 0);
-    const e = make("div", "bandlbl" + (l.folded != null ? " folded" : ""), (l.folded != null ? "▸ " : "▾ ") + BANDS[bd].show(l.band) + " · " + n + (l.folded != null ? " hidden" : ""));
+    const e = make("div", "bandlbl" + (l.folded != null ? " folded" : ""), bandName(v.lanes, l));
     const top = G.row(r) - ROW / 2;
     const rule = make("div", "bandrule"); rule.style.transform = `translate(${G.WEST}px, ${top}px)`;
     rule.style.width = (G.READY - G.WEST - CW / 2 - 20) + "px"; stage.appendChild(rule);
@@ -672,19 +677,23 @@ function layout(snap, G) {
     // A folded band's items, as pills back from the gate, as far as they fit.
     if (lane.hidden) {
       const PH = BAR - 4, PW = Math.max(PH + 6, compact() ? 40 : 46), gap = 6, NOTE = 62;
-      // The band's name sits over the top of its row; in compact rows it
-      // reaches down into the pills, so there they stop where the name ends.
+      // A band's name sits on the line between two rows. In compact rows it
+      // reaches into the pills on both sides of that line, this band's own and
+      // the one above the next band's, so there the pills stop clear of both.
       let left = G.WEST + 14;
       if (y - ROW / 2 + 8.5 > y - PH / 2 + 3) {
-        const name = "▸ " + BANDS[bandOf()].show(lane.band) + " · " + lane.folded + " hidden";
-        left += measure("11.5px " + getComputedStyle(document.body).fontFamily, name) + name.length * 0.46 + 18;
+        const next = snap.lanes[r + 1], names = [lane];
+        if (next && next.band !== lane.band) names.push(next);
+        for (const l of names) left = Math.max(left, G.WEST + 10 + bandNameWidth(bandName(snap.lanes, l)) + 4);
       }
       const room = G.GATE - 16 - left, slots = n => Math.max(0, Math.floor((n + gap) / (PW + gap)));
       // All of them if they fit; otherwise as many as leave room for the "+N hidden" note.
       const fit = slots(room) >= lane.hidden.length ? lane.hidden.length : slots(room - NOTE - gap);
       const shown = lane.hidden.slice(0, fit);
       shown.forEach((it, i) => L.pills.push({ it, x: G.GATE - 16 - PW / 2 - i * (PW + gap), y, w: PW, h: PH }));
-      if (shown.length < lane.hidden.length) L.more.push({ x: G.GATE - 16 - shown.length * (PW + gap) - NOTE, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
+      // Only where it fits: past the name it would cover it, and the name already says "N hidden".
+      const noteX = G.GATE - 16 - shown.length * (PW + gap) - NOTE;
+      if (shown.length < lane.hidden.length && noteX >= left) L.more.push({ x: noteX, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
     }
     lane.items.forEach((it, i) => {
       // Past the third car a lane piles up; the pile is counted, not spread out.
