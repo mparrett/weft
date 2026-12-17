@@ -103,6 +103,9 @@
   body.compact .pill i { display:none; }
   .pill:hover { filter:brightness(1.12); }
   .pill.dim { opacity:.3; }
+  .pill.declined { outline:1.5px solid var(--bad); outline-offset:1px; }
+  /* After declined, so a selected pill shows it is open, as a card does. */
+  .pill.sel { outline:2px solid var(--ink); outline-offset:2px; }
   .bar.open::before { background:var(--fc); transform: rotate(-90deg); opacity:.45; }
   /* Agents and people: plain rounded blocks; a quiet one fades. */
   .depot { position:absolute; left:0; top:0; width:130px; height:40px; border-radius:12px; z-index:2; padding:4px 10px;
@@ -676,7 +679,7 @@ function layout(snap, G) {
       ...(lane.hidden ? { n: lane.counts[f] || 0, share: (lane.counts[f] || 0) / lane.folded } : {}) };
     // A folded band's items, as pills back from the gate, as far as they fit.
     if (lane.hidden) {
-      const PH = BAR - 4, PW = Math.max(PH + 6, compact() ? 40 : 46), gap = 6, NOTE = 62;
+      const { w: PW, h: PH } = itemSize("pill"), gap = 6, NOTE = 62;
       // A band's name sits on the line between two rows. In compact rows it
       // reaches into the pills on both sides of that line, this band's own and
       // the one above the next band's, so there the pills stop clear of both.
@@ -748,34 +751,53 @@ function fit(G) {
   wrap.style.height = G.H * s + "px";
 }
 
-function carEl(it) {
-  let e = el["car\u0000" + it.id];
-  if (!e) {
-    e = el["car\u0000" + it.id] = make("div", "car"); e.style.opacity = 0; stage.appendChild(e);
-    e.onclick = () => setHash("sel", hashList("sel")[0] === e.dataset.id ? [] : [e.dataset.id]);
-  }
+// ---------- items ----------
+// An item is drawn at one of a few sizes: a card (the full one: title, id and
+// who has it), or a pill (a few letters of the title over the short id, on a
+// folded band's row). itemLook is everything an item looks like and does at
+// any size; where it sits, and a card's motion and lease, are its caller's.
+// A list row (the phone view, the finder) is a different layout, not a size.
+function itemSize(size) {
+  if (size === "card") return { w: CW, h: CH };
+  const h = BAR - 4;
+  return { w: Math.max(h + 6, compact() ? 40 : 46), h };
+}
+// A pill's few letters start at the title's first letter or digit, not its punctuation.
+const titleStart = (t, n) => t.replace(/^[^\p{L}\p{N}#]+/u, "").slice(0, n);
+function itemLook(e, it, size) {
+  e.classList.add("item", size);
   e.dataset.id = it.id;
   e.classList.toggle("sel", hashList("sel")[0] === it.id);
   const holder = it.lease && it.lease.holder;
   e.style.setProperty("--c", hueOf(holder || it.owner));
-  // A ready item says how its last lease ended: that is the news when it
-  // has just come back from doing. A waiting item's lane already says why.
-  const end = !holder && it.state === "ready" && it.lease_ended;
-  const ended = end && (end.how === "expired" ? "ran out" : end.how === "released" ? (end.by && end.by !== end.holder ? "freed by " + short(end.by) : "put down") : "");
-  const who = holder ? short(holder) : ended ? `${ended} · ${short(end.holder)}` : it.owner ? "last: " + short(it.owner) : "unassigned";
-  e.replaceChildren(make("div", "t", it.title), make("div", "s", `${String(it.id).slice(0, 7)} · ${who}`));
-  if (it.state === "waiting" && (it.waits || []).length > 1) {
-    const pips = make("div", "pips");
-    for (const w of it.waits) pips.appendChild(make("i", w.met ? "on" : w.declined ? "no" : ""));
-    e.appendChild(pips);
-  }
-  // A wait answered "no" is not met and no longer holds the car. An open car
+  if (size === "card") {
+    // A ready item says how its last lease ended: that is the news when it
+    // has just come back from doing. A waiting item's lane already says why.
+    const end = !holder && it.state === "ready" && it.lease_ended;
+    const ended = end && (end.how === "expired" ? "ran out" : end.how === "released" ? (end.by && end.by !== end.holder ? "freed by " + short(end.by) : "put down") : "");
+    const who = holder ? short(holder) : ended ? `${ended} · ${short(end.holder)}` : it.owner ? "last: " + short(it.owner) : "unassigned";
+    e.replaceChildren(make("div", "t", it.title), make("div", "s", `${String(it.id).slice(0, 7)} · ${who}`));
+    if (it.state === "waiting" && (it.waits || []).length > 1) {
+      const pips = make("div", "pips");
+      for (const w of it.waits) pips.appendChild(make("i", w.met ? "on" : w.declined ? "no" : ""));
+      e.appendChild(pips);
+    }
+  } else e.replaceChildren(titleStart(it.title, 7), make("i", "", it.id.slice(0, 6)));
+  // A wait answered "no" is not met and no longer holds the item. An open item
   // carrying one is marked, since it otherwise looks like one that was approved.
   const declined = (it.waits || []).filter(w => !w.met && w.declined);
   e.classList.toggle("declined", declined.length > 0 && it.state !== "done" && it.state !== "cancelled");
   e.title = [it.title,
     ...declined.map(w => `declined ${w.fact}: ${w.declined.text}`),
     ...(it.waits || []).filter(w => !w.met && !w.declined && w.ask).map(w => "ask: " + w.ask)].join("\n");
+  // At any size a click opens the item, and a second click closes it.
+  e.onclick = ev => { ev.stopPropagation(); setHash("sel", hashList("sel")[0] === it.id ? [] : [it.id]); };
+  return e;
+}
+function carEl(it) {
+  let e = el["car\u0000" + it.id];
+  if (!e) { e = el["car\u0000" + it.id] = make("div", "car"); e.style.opacity = 0; stage.appendChild(e); }
+  itemLook(e, it, "card");
   if (it.lease && it.lease.ttl_seconds > 0) {
     e.dataset.expires = parseTime(it.lease.expires); e.dataset.ttl = it.lease.ttl_seconds;
     const bar = make("div", "lease"); bar.appendChild(make("i")); e.appendChild(bar);
@@ -852,12 +874,8 @@ function drawMarks(L) {
   for (const m of stage.querySelectorAll(".more, .pill")) m.remove();
   for (const m of L.more) { const d = make("div", "more", m.hidden ? `+${m.n} hidden` : `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
   for (const p of L.pills) {
-    const it = p.it, d = make("div", "pill");
-    d.append(it.title.replace(/^[^\p{L}\p{N}#]+/u, "").slice(0, 7), make("i", "", it.id.slice(0, 6)));
-    d.style.setProperty("--c", hueOf((it.lease && it.lease.holder) || it.owner));
+    const d = itemLook(make("div"), p.it, "pill");
     d.style.width = p.w + "px"; d.style.height = p.h + "px"; put(d, p.x, p.y, p.w, p.h);
-    d.dataset.id = it.id; d.title = it.title;
-    d.onclick = ev => { ev.stopPropagation(); setHashes({ sel: [it.id], actor: [] }); };
     stage.appendChild(d);
   }
 }
@@ -875,8 +893,7 @@ function actorItems(raw, id) {
 }
 function applyFocus(raw) {
   const id = focusOf(), on = id && raw ? new Set(actorItems(raw, id).map(i => i.id)) : null;
-  for (const [k, e] of Object.entries(el)) if (k.startsWith("car\u0000")) e.classList.toggle("dim", !!on && !on.has(k.slice(4)));
-  for (const e of stage.querySelectorAll(".pill")) e.classList.toggle("dim", !!on && !on.has(e.dataset.id));
+  for (const e of stage.querySelectorAll(".item")) e.classList.toggle("dim", !!on && !on.has(e.dataset.id));
   for (const e of stage.querySelectorAll(".depot")) e.classList.toggle("sel", e.dataset.id === id);
 }
 function depotEl(a, G) {
@@ -1548,11 +1565,11 @@ document.addEventListener("keydown", ev => {
 const fmtTime = t => String(t || "").replace("T", " ").replace(/\.\d+Z$/, "Z").replace(/Z$/, " UTC");
 function renderPanel(raw) {
   const panel = document.getElementById("panel"), id = hashList("sel")[0], actor = focusOf();
-  for (const e of stage.querySelectorAll(".car.sel")) e.classList.remove("sel");
+  for (const e of stage.querySelectorAll(".item.sel")) e.classList.remove("sel");
   applyFocus(raw);
   if (!id && actor && raw) { actorPanel(raw, actor, panel); return; }
   if (!id || !raw) { panel.hidden = true; return; }
-  el["car\u0000" + id]?.classList.add("sel");
+  for (const e of stage.querySelectorAll(".item")) if (e.dataset.id === id) e.classList.add("sel");
   const it = [...itemsOf(raw), ...raw.done].find(i => i.id === id);
   panel.replaceChildren(); panel.hidden = false;
   if (it) panel.style.setProperty("--c", hueOf((it.lease && it.lease.holder) || it.owner)); else panel.style.removeProperty("--c");
