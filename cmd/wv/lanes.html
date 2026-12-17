@@ -151,6 +151,7 @@
   #phone nav button { flex:1; font-weight:600; font-size:14px; color:var(--muted); background:var(--panel); border-radius:12px; padding:9px 2px; }
   #phone nav button[aria-pressed=true] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
   #phone nav button { text-transform:capitalize; }
+  #phone nav .find { flex:none; width:44px; font-size:18px; font-weight:400; }
   #phone nav .n { font-weight:400; opacity:.75; margin-left:3px; }
   #phone h3 { font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--faint); margin:18px 4px 8px; font-weight:600; }
   #phone .empty { color:var(--faint); font-size:14px; padding:4px 6px 10px; }
@@ -227,6 +228,14 @@
   #finder .hit .c { color:var(--muted); }
   #finder .hit.on .v { font-weight:650; }
   #finder .hit.on .v::before { content:"✓ "; }
+  #finder .hit .k.item { text-transform:none; letter-spacing:0; font-size:12px; color:var(--muted); }
+  #finder .hit .k.item::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--c, var(--faint)); }
+  #finder .hit .v mark { background:none; color:inherit; font-weight:700; text-decoration:underline; text-underline-offset:2px; }
+  /* On a phone the state's word gives way to the title; its dot stays. */
+  body.phone #finder { top:12px; }
+  body.phone #finder .hit { grid-template-columns:auto 1fr auto; gap:8px; font-size:14px; padding:7px 8px; }
+  body.phone #finder .hit .k.item { font-size:0; }
+  body.phone #finder .hit .k.item::before { margin-right:0; }
   #finder .hit.cur { background:color-mix(in srgb, var(--ink) 12%, var(--panel)); }
   #finder .none, #finder .tip { padding:6px 10px; font-size:12px; color:var(--faint); }
   #keys { padding:14px 20px; }
@@ -257,14 +266,14 @@
 </div>
 <aside id="panel" hidden></aside>
 <div id="finder" hidden>
-  <input type="text" placeholder="filter by repo, workstream, agent or what it waits on" aria-label="find a filter" autocomplete="off" spellcheck="false">
+  <input type="text" placeholder="find an item, or a repo, agent, workstream or fact to filter by" aria-label="find" autocomplete="off" spellcheck="false">
   <div class="hits"></div>
-  <div class="tip">↑↓ move · Enter toggles · Esc closes</div>
+  <div class="tip">↑↓ move · Enter opens an item or toggles a filter · Esc closes</div>
 </div>
 <div id="keys" hidden>
   <h2>keys</h2>
   <dl>
-    <dt><kbd>/</kbd></dt><dd>find a filter</dd>
+    <dt><kbd>/</kbd></dt><dd>find an item or a filter</dd>
     <dt><kbd>f</kbd></dt><dd>fold every fact group and band</dd>
     <dt><kbd>o</kbd></dt><dd>open every fact group and band</dd>
     <dt><kbd>c</kbd></dt><dd>clear filters</dd>
@@ -1080,6 +1089,9 @@ function renderPhone(raw) {
     b.setAttribute("aria-pressed", t === ptab()); b.onclick = () => setHash("tab", [t]);
     nav.appendChild(b);
   }
+  // No keyboard on a phone, so the finder gets a button of its own.
+  const find = make("button", "find", "⌕"); find.title = "find an item (/)"; find.setAttribute("aria-label", "find"); find.onclick = () => finder.open();
+  nav.appendChild(find);
   root.appendChild(nav);
   const sec = make("section"); root.appendChild(sec);
   const h3 = t => sec.appendChild(make("h3", "", t));
@@ -1287,30 +1299,96 @@ function renderControls(raw) {
 // the value or its kind, so "und" finds a repo and "repo und" or "ws" narrows
 // by kind, with no modes to switch. Enter toggles the highlighted value and
 // leaves the box open for the next pick.
+// Matching for the finder: a word that occurs in the text scores by how early
+// and whether it starts a word; failing that, its letters in order within the
+// title score by how tightly they sit ("pgsw" finds "past-swipe"). Every word
+// typed must match; -1 is no match.
+function matchWord(w, primary, rest) {
+  const i = primary.indexOf(w);
+  if (i >= 0) return 100 - Math.min(i, 40) + (i === 0 || /[^a-z0-9]/.test(primary[i - 1]) ? 30 : 0);
+  if (rest.includes(w)) return 50;
+  let at = -1, first = -1;
+  for (const ch of w) { at = primary.indexOf(ch, at + 1); if (at < 0) return -1; if (first < 0) first = at; }
+  const span = at - first + 1;
+  // Letters scattered across a long title match almost anything; only a tight run counts.
+  return span <= w.length * 3 + 2 ? 40 - (span - w.length) : -1;
+}
+function matchScore(words, primary, rest) {
+  let total = 0;
+  for (const w of words) { const s = matchWord(w, primary, rest); if (s < 0) return -1; total += s; }
+  return total;
+}
+// The title with the typed words that occur in it marked, for the hit list.
+function marked(text, words) {
+  const low = text.toLowerCase(), on = new Array(text.length).fill(false);
+  for (const w of words) for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + 1)) for (let k = i; k < i + w.length; k++) on[k] = true;
+  const span = make("span", "v");
+  let run = "", inRun = false;
+  const flush = () => { if (run) span.append(inRun ? make("mark", "", run) : run); run = ""; };
+  for (let i = 0; i < text.length; i++) { if (on[i] !== inRun) { flush(); inRun = on[i]; } run += text[i]; }
+  flush();
+  return span;
+}
+// Everything the finder can open: the board's items and the done ones, each
+// with the text it is found by.
+function findables(raw) {
+  const out = [];
+  const add = it => {
+    const waits = (it.waits || []).map(w => w.fact + " " + (w.ask || "")).join(" ");
+    const who = (it.lease && it.lease.holder) || it.owner || "";
+    out.push({ item: it, primary: it.title.toLowerCase(),
+      rest: [it.id, it.ns, it.workstream || "", who, short(who), waits, (it.makes || []).map(m => m.fact || m).join(" ")].join(" ").toLowerCase() });
+  };
+  for (const it of itemsOf(raw)) add(it);
+  for (const it of raw.done || []) add(it);
+  return out;
+}
 const finder = (() => {
   const box = document.getElementById("finder"), input = box.querySelector("input"), list = box.querySelector(".hits");
   // A filter menu opens the search on one kind only: typing then narrows that
   // kind's values, and "agent" cannot match a repo named agent-tools.
   let hits = [], cur = 0, scope = null;
   const hint = input.placeholder;
-  const haystack = c => `${c.kind} ${c.d} ${c.text} ${c.v}`.toLowerCase();
+  const snapNow = () => drawn ? drawn.snap : phoneSnap;
   function render() {
-    const raw = drawn && drawn.snap;
+    const raw = snapNow();
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    hits = raw ? chipValues(raw).filter(c => (!scope || c.d === scope) && words.every(w => haystack(c).includes(w))) : [];
+    const filters = raw ? chipValues(raw).filter(c => !scope || c.d === scope) : [];
+    if (!words.length) hits = filters;
+    else {
+      // Items and filters ranked together; a filter is found by its kind too ("agent 3f4b").
+      const scored = filters.map(c => ({ c, s: matchScore(words, c.text.toLowerCase(), `${c.kind} ${c.d} ${c.v}`.toLowerCase()) }));
+      if (!scope && raw) for (const f of findables(raw)) scored.push({ c: f, s: matchScore(words, f.primary, f.rest) });
+      hits = scored.filter(x => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 60).map(x => x.c);
+    }
     cur = Math.min(cur, Math.max(hits.length - 1, 0));
     list.replaceChildren();
-    if (!hits.length) list.appendChild(make("div", "none", raw ? "no filter matches" : "nothing to filter"));
+    if (!hits.length) list.appendChild(make("div", "none", raw ? (words.length ? "nothing matches" : "no filter to pick") : "nothing to find"));
     hits.forEach((c, i) => {
       const row = make("div", "hit" + (i === cur ? " cur" : "") + (c.on ? " on" : ""));
-      row.append(make("span", "k", c.kind), make("span", "v", c.text), make("span", "c", c.n));
-      row.title = c.v;
+      if (c.item) {
+        const it = c.item, k = make("span", "k item", it.state);
+        k.style.setProperty("--c", hueOf((it.lease && it.lease.holder) || it.owner));
+        row.append(k, marked(it.title, words), make("span", "c", it.id.slice(0, 7)));
+        row.title = `${it.id.slice(0, 7)} · ${it.ns}`;
+      } else {
+        row.append(make("span", "k", c.kind), words.length ? marked(c.text, words) : make("span", "v", c.text), make("span", "c", c.n));
+        row.title = c.v;
+      }
       row.onmousedown = ev => { ev.preventDefault(); cur = i; pick(); };
       list.appendChild(row);
     });
     list.querySelector(".cur")?.scrollIntoView({ block: "nearest" });
   }
-  function pick() { const c = hits[cur]; if (c) toggleFilter(c.d, c.v); }
+  function pick() {
+    const c = hits[cur];
+    if (!c) return;
+    if (!c.item) { toggleFilter(c.d, c.v); return; }
+    // An item opens in the panel, whether or not filters or folds hide its card.
+    close();
+    setHashes({ sel: [c.item.id], actor: [] });
+    el["car\u0000" + c.item.id]?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }
   input.addEventListener("input", () => { cur = 0; render(); });
   input.addEventListener("keydown", ev => {
     if (ev.key === "ArrowDown") { cur = Math.min(cur + 1, hits.length - 1); render(); }
