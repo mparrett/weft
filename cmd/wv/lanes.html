@@ -103,8 +103,9 @@
   body.compact .pill i { display:none; }
   .pill:hover { filter:brightness(1.12); }
   .pill.dim { opacity:.3; }
-  .pill.sel { outline:2px solid var(--ink); outline-offset:2px; }
   .pill.declined { outline:1.5px solid var(--bad); outline-offset:1px; }
+  /* After declined, so a selected pill shows it is open, as a card does. */
+  .pill.sel { outline:2px solid var(--ink); outline-offset:2px; }
   .bar.open::before { background:var(--fc); transform: rotate(-90deg); opacity:.45; }
   /* Agents and people: plain rounded blocks; a quiet one fades. */
   .depot { position:absolute; left:0; top:0; width:130px; height:40px; border-radius:12px; z-index:2; padding:4px 10px;
