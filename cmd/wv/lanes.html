@@ -478,7 +478,10 @@ function banded(lanes, cols) {
       // How many of the band's items wait on each of its columns, for the share bars.
       const counts = {};
       for (const l of ls) for (const f of l.waits) counts[f] = (counts[f] || 0) + l.items.length;
-      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length, hidden: ls.flatMap(l => l.items), counts,
+      // Each source lane's waits too: whether the share bars may stack depends
+      // on whether any item waits on more than one column, not on the totals.
+      const parts = ls.filter(l => l.items.length).map(l => l.waits);
+      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length, hidden: ls.flatMap(l => l.items), counts, parts,
         waits: [...new Set(ls.flatMap(l => l.waits))], raw: [...new Set(ls.flatMap(l => l.raw || l.waits))] });
     } else out.push(...sortLanes(ls, cols, lanes));
   }
@@ -690,26 +693,28 @@ function layout(snap, G) {
     const y = G.row(r);
     // A folded band's bars stack left to right: each starts where the one to
     // its left ended, so together they make one full bar. That is only true
-    // when no item waits on two of these columns; where one does, the parts
-    // would add up to more than the band, so each bar is instead its own share
-    // of the band's items, filled from the bottom.
+    // when every item waits on exactly one of these columns; otherwise (two
+    // columns, or none drawn) each bar is its own share of the band's items,
+    // filled from the bottom.
     const drawnWaits = lane.waits.filter(f => L.heads[f]).sort((a, b) => L.heads[a].x - L.heads[b].x);
     const waitsAll = lane.hidden ? drawnWaits.reduce((k, f) => k + (lane.counts[f] || 0), 0) : 0;
+    const stack = lane.hidden && lane.parts.every(ws => ws.filter(f => L.heads[f]).length === 1);
     let below = 0;
     for (const f of drawnWaits) {
       const n = lane.hidden ? lane.counts[f] || 0 : 0;
       L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f, raw: lane.raw || lane.waits,
-        ...(lane.hidden && waitsAll ? (waitsAll === lane.folded ? { n, share: n / waitsAll, off: below / waitsAll } : { n, share: n / lane.folded, off: 0 }) : {}) };
+        ...(lane.hidden && waitsAll ? (stack ? { n, share: n / waitsAll, off: below / waitsAll } : { n, share: n / lane.folded, off: 0 }) : {}) };
       below += n;
     }
     // A folded band's items, as pills back from the gate, as far as they fit.
     if (lane.hidden) {
       const { h: PH } = itemSize("pill"), gap = 6, NOTE = 62;
-      // A band's name sits on the line between two rows. In compact rows it
-      // reaches into the pills on both sides of that line, this band's own and
-      // the one above the next band's, so there the pills stop clear of both.
+      // A band's name sits on the line between two rows. Where it reaches into
+      // the items on both sides of that line, this band's own and the one above
+      // the next band's, they stop clear of both. Items' left corners are
+      // square, so even a corner's overlap shows.
       let left = G.WEST + 14;
-      if (y - ROW / 2 + 8.5 > y - PH / 2 + 3) {
+      if (y - ROW / 2 + 8.5 > y - PH / 2) {
         const next = snap.lanes[r + 1], names = [lane];
         if (next && next.band !== lane.band) names.push(next);
         for (const l of names) left = Math.max(left, G.WEST + 10 + bandNameWidth(bandName(snap.lanes, l)) + 4);
@@ -723,8 +728,13 @@ function layout(snap, G) {
       const shown = lane.hidden.slice(0, fit);
       shown.forEach((it, i) => L.pills.push({ it, size, x: G.GATE - 16 - PW / 2 - i * (PW + gap), y, w: PW, h: PH }));
       // Only where it fits: past the name it would cover it, and the name already says "N hidden".
-      const noteX = G.GATE - 16 - shown.length * (PW + gap) - NOTE;
-      if (shown.length < lane.hidden.length && noteX >= left) L.more.push({ x: noteX, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
+      // The name counts the band, not what is missing, so the note must show:
+      // "+N hidden", or a bare "+N" where that would run into the name.
+      const rest = lane.hidden.length - shown.length, end = G.GATE - 16 - shown.length * (PW + gap);
+      if (rest) {
+        const short = end - NOTE < left;
+        L.more.push({ x: short ? Math.max(left, end - 34) : end - NOTE, y: y - 8, n: rest, hidden: true, short });
+      }
     }
     lane.items.forEach((it, i) => {
       // Past the third car a lane piles up; the pile is counted, not spread out.
@@ -903,7 +913,7 @@ function barEl(key, fact, color, b) {
 // Pills and "+N" notes are redrawn whole with each drawing, like "+N more".
 function drawMarks(L) {
   for (const m of stage.querySelectorAll(".more, .pill")) m.remove();
-  for (const m of L.more) { const d = make("div", "more", m.hidden ? `+${m.n} hidden` : `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
+  for (const m of L.more) { const d = make("div", "more", m.short ? `+${m.n}` : m.hidden ? `+${m.n} hidden` : `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
   for (const p of L.pills) {
     // A half is a pill with more of its title: the same shape, twice the room.
     const d = itemLook(make("div", p.size === "half" ? "pill" : ""), p.it, p.size);
