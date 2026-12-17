@@ -499,7 +499,8 @@ function bandValues() {
 // A band's name as its label shows it; layout() measures it too.
 function bandName(lanes, l) {
   const n = lanes.filter(x => x.band === l.band).reduce((k, x) => k + (x.folded ?? x.items.length), 0);
-  return (l.folded != null ? "▸ " : "▾ ") + BANDS[bandOf()].show(l.band) + " · " + n + (l.folded != null ? " hidden" : "");
+  // A folded band's items show as pills now, so its name counts them as an open band's does.
+  return (l.folded != null ? "▸ " : "▾ ") + BANDS[bandOf()].show(l.band) + " · " + n;
 }
 const bandNameWidth = t => measure("11.5px " + getComputedStyle(document.body).fontFamily, t) + t.length * 0.46 + 18;
 // The band labels: a rule and a name over the first lane of each band, in a
@@ -688,15 +689,17 @@ function layout(snap, G) {
   snap.lanes.forEach((lane, r) => {
     const y = G.row(r);
     // A folded band's bars stack left to right: each starts where the one to
-    // its left ended. An item can wait on two columns, so the parts are each
-    // column's share of all the band's waits, which add up to the whole bar.
+    // its left ended, so together they make one full bar. That is only true
+    // when no item waits on two of these columns; where one does, the parts
+    // would add up to more than the band, so each bar is instead its own share
+    // of the band's items, filled from the bottom.
     const drawnWaits = lane.waits.filter(f => L.heads[f]).sort((a, b) => L.heads[a].x - L.heads[b].x);
     const waitsAll = lane.hidden ? drawnWaits.reduce((k, f) => k + (lane.counts[f] || 0), 0) : 0;
     let below = 0;
     for (const f of drawnWaits) {
       const n = lane.hidden ? lane.counts[f] || 0 : 0;
       L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f, raw: lane.raw || lane.waits,
-        ...(lane.hidden && waitsAll ? { n, share: n / waitsAll, off: below / waitsAll } : {}) };
+        ...(lane.hidden && waitsAll ? (waitsAll === lane.folded ? { n, share: n / waitsAll, off: below / waitsAll } : { n, share: n / lane.folded, off: 0 }) : {}) };
       below += n;
     }
     // A folded band's items, as pills back from the gate, as far as they fit.
