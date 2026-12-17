@@ -92,13 +92,25 @@
   /* A folded band's bar: an outline the band's height, filled from the bottom to
      the share of its hidden items that wait on this column, with their count. */
   .bar.share { background:transparent; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--fc) 45%, transparent); }
-  .bar.share::before { top:auto; height:max(5px, calc(var(--share) * 100%)); background:var(--fc); }
-  .bar.share::after { content:attr(data-n); position:absolute; left:12px; bottom:-1px; font:10px system-ui, sans-serif; color:var(--fc); }
+  /* The fills stack across the row, left to right from the bottom, so the
+     band's columns add up to one full bar; each count sits by its own part. */
+  .bar.share::before { top:auto; bottom:calc(var(--off) * 100%); height:max(4px, calc(var(--share) * 100%)); background:var(--fc); }
+  .bar.share::after { content:attr(data-n); position:absolute; left:12px; bottom:calc((var(--off) + var(--share) / 2) * 100% - 6px);
+                      font:10px/12px system-ui, sans-serif; color:var(--fc); }
   .bar.share.open::after { opacity:.45; }
   /* A folded band's items, one pill each in the owner's hue: the title's start and the short id. */
+  /* Pills and halves are small cards: the same shape (a squarer left end, a
+     round right one with the owner's darker cap) in a smaller form. */
   .pill { position:absolute; left:0; top:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center;
-          border-radius:999px; overflow:hidden; cursor:pointer; font-size:10px; line-height:1.15; color:var(--ink); white-space:nowrap;
-          background:color-mix(in srgb, var(--c) 22%, var(--panel)); box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--c) 70%, transparent); }
+          --nose:8px; border-radius:7px 999px 999px 7px; padding-right:var(--nose); overflow:hidden; cursor:pointer;
+          font-size:10px; line-height:1.15; color:var(--ink); white-space:nowrap;
+          background:color-mix(in srgb, var(--c) 20%, var(--panel)); }
+  .pill::after { content:""; position:absolute; right:0; top:0; bottom:0; width:var(--nose); border-radius:0 999px 999px 0;
+                 background:color-mix(in srgb, var(--c) 55%, var(--panel)); }
+  body.compact .pill { --nose:6px; border-radius:5px 999px 999px 5px; }
+  /* A half reads like a card: left-aligned, as much of the title as fits. */
+  .pill.half { align-items:stretch; text-align:left; padding-left:8px; }
+  .pill.half b { font-weight:400; overflow:hidden; text-overflow:ellipsis; }
   .pill i { font-style:normal; font-size:8.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
   body.compact .pill i { display:none; }
   .pill:hover { filter:brightness(1.12); }
@@ -466,7 +478,10 @@ function banded(lanes, cols) {
       // How many of the band's items wait on each of its columns, for the share bars.
       const counts = {};
       for (const l of ls) for (const f of l.waits) counts[f] = (counts[f] || 0) + l.items.length;
-      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length, hidden: ls.flatMap(l => l.items), counts,
+      // Each source lane's waits too: whether the share bars may stack depends
+      // on whether any item waits on more than one column, not on the totals.
+      const parts = ls.filter(l => l.items.length).map(l => l.waits);
+      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length, hidden: ls.flatMap(l => l.items), counts, parts,
         waits: [...new Set(ls.flatMap(l => l.waits))], raw: [...new Set(ls.flatMap(l => l.raw || l.waits))] });
     } else out.push(...sortLanes(ls, cols, lanes));
   }
@@ -487,7 +502,8 @@ function bandValues() {
 // A band's name as its label shows it; layout() measures it too.
 function bandName(lanes, l) {
   const n = lanes.filter(x => x.band === l.band).reduce((k, x) => k + (x.folded ?? x.items.length), 0);
-  return (l.folded != null ? "▸ " : "▾ ") + BANDS[bandOf()].show(l.band) + " · " + n + (l.folded != null ? " hidden" : "");
+  // A folded band's items show as pills now, so its name counts them as an open band's does.
+  return (l.folded != null ? "▸ " : "▾ ") + BANDS[bandOf()].show(l.band) + " · " + n;
 }
 const bandNameWidth = t => measure("11.5px " + getComputedStyle(document.body).fontFamily, t) + t.length * 0.46 + 18;
 // The band labels: a rule and a name over the first lane of each band, in a
@@ -675,28 +691,50 @@ function layout(snap, G) {
   snap.columns.forEach((c, i) => L.heads[c.fact] = { x: G.col(i), c });
   snap.lanes.forEach((lane, r) => {
     const y = G.row(r);
-    for (const f of lane.waits) if (L.heads[f]) L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f, raw: lane.raw || lane.waits,
-      ...(lane.hidden ? { n: lane.counts[f] || 0, share: (lane.counts[f] || 0) / lane.folded } : {}) };
+    // A folded band's bars stack left to right: each starts where the one to
+    // its left ended, so together they make one full bar. That is only true
+    // when every item waits on exactly one of these columns; otherwise (two
+    // columns, or none drawn) each bar is its own share of the band's items,
+    // filled from the bottom.
+    const drawnWaits = lane.waits.filter(f => L.heads[f]).sort((a, b) => L.heads[a].x - L.heads[b].x);
+    const waitsAll = lane.hidden ? drawnWaits.reduce((k, f) => k + (lane.counts[f] || 0), 0) : 0;
+    const stack = lane.hidden && lane.parts.every(ws => ws.filter(f => L.heads[f]).length === 1);
+    let below = 0;
+    for (const f of drawnWaits) {
+      const n = lane.hidden ? lane.counts[f] || 0 : 0;
+      L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f, raw: lane.raw || lane.waits,
+        ...(lane.hidden && waitsAll ? (stack ? { n, share: n / waitsAll, off: below / waitsAll } : { n, share: n / lane.folded, off: 0 }) : {}) };
+      below += n;
+    }
     // A folded band's items, as pills back from the gate, as far as they fit.
     if (lane.hidden) {
-      const { w: PW, h: PH } = itemSize("pill"), gap = 6, NOTE = 62;
-      // A band's name sits on the line between two rows. In compact rows it
-      // reaches into the pills on both sides of that line, this band's own and
-      // the one above the next band's, so there the pills stop clear of both.
+      const { h: PH } = itemSize("pill"), gap = 6, NOTE = 62;
+      // A band's name sits on the line between two rows. Where it reaches into
+      // the items on both sides of that line, this band's own and the one above
+      // the next band's, they stop clear of both. Items' left corners are
+      // square, so even a corner's overlap shows.
       let left = G.WEST + 14;
-      if (y - ROW / 2 + 8.5 > y - PH / 2 + 3) {
+      if (y - ROW / 2 + 8.5 > y - PH / 2) {
         const next = snap.lanes[r + 1], names = [lane];
         if (next && next.band !== lane.band) names.push(next);
         for (const l of names) left = Math.max(left, G.WEST + 10 + bandNameWidth(bandName(snap.lanes, l)) + 4);
       }
-      const room = G.GATE - 16 - left, slots = n => Math.max(0, Math.floor((n + gap) / (PW + gap)));
-      // All of them if they fit; otherwise as many as leave room for the "+N hidden" note.
-      const fit = slots(room) >= lane.hidden.length ? lane.hidden.length : slots(room - NOTE - gap);
+      const room = G.GATE - 16 - left, slots = (n, w) => Math.max(0, Math.floor((n + gap) / (w + gap)));
+      // The largest size at which every item fits: half, then pill. Failing
+      // both, pills, as many as leave room for the "+N hidden" note.
+      const size = ["half", "pill"].find(z => slots(room, itemSize(z).w) >= lane.hidden.length) || "pill";
+      const PW = itemSize(size).w;
+      const fit = slots(room, PW) >= lane.hidden.length ? lane.hidden.length : slots(room - NOTE - gap, PW);
       const shown = lane.hidden.slice(0, fit);
-      shown.forEach((it, i) => L.pills.push({ it, x: G.GATE - 16 - PW / 2 - i * (PW + gap), y, w: PW, h: PH }));
+      shown.forEach((it, i) => L.pills.push({ it, size, x: G.GATE - 16 - PW / 2 - i * (PW + gap), y, w: PW, h: PH }));
       // Only where it fits: past the name it would cover it, and the name already says "N hidden".
-      const noteX = G.GATE - 16 - shown.length * (PW + gap) - NOTE;
-      if (shown.length < lane.hidden.length && noteX >= left) L.more.push({ x: noteX, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
+      // The name counts the band, not what is missing, so the note must show:
+      // "+N hidden", or a bare "+N" where that would run into the name.
+      const rest = lane.hidden.length - shown.length, end = G.GATE - 16 - shown.length * (PW + gap);
+      if (rest) {
+        const short = end - NOTE < left;
+        L.more.push({ x: short ? Math.max(left, end - 34) : end - NOTE, y: y - 8, n: rest, hidden: true, short });
+      }
     }
     lane.items.forEach((it, i) => {
       // Past the third car a lane piles up; the pile is counted, not spread out.
@@ -760,7 +798,9 @@ function fit(G) {
 function itemSize(size) {
   if (size === "card") return { w: CW, h: CH };
   const h = BAR - 4;
-  return { w: Math.max(h + 6, compact() ? 40 : 46), h };
+  if (size === "half") return { w: Math.round(CW / 2), h };
+  // Square-ish, plus room for the card's cap on the right.
+  return { w: Math.max(h + 6, compact() ? 40 : 46) + 4, h };
 }
 // A pill's few letters start at the title's first letter or digit, not its punctuation.
 const titleStart = (t, n) => t.replace(/^[^\p{L}\p{N}#]+/u, "").slice(0, n);
@@ -782,7 +822,8 @@ function itemLook(e, it, size) {
       for (const w of it.waits) pips.appendChild(make("i", w.met ? "on" : w.declined ? "no" : ""));
       e.appendChild(pips);
     }
-  } else e.replaceChildren(titleStart(it.title, 7), make("i", "", it.id.slice(0, 6)));
+  } else if (size === "half") e.replaceChildren(make("b", "", titleStart(it.title, 40)), make("i", "", it.id.slice(0, 6)));
+  else e.replaceChildren(titleStart(it.title, 7), make("i", "", it.id.slice(0, 6)));
   // A wait answered "no" is not met and no longer holds the item. An open item
   // carrying one is marked, since it otherwise looks like one that was approved.
   const declined = (it.waits || []).filter(w => !w.met && w.declined);
@@ -865,16 +906,17 @@ function barEl(key, fact, color, b) {
   // A folded band's bar says how many of its items wait here, not just that some do.
   const share = b && b.share != null;
   e.classList.toggle("share", share);
-  if (share) { e.style.setProperty("--share", b.share); e.dataset.n = b.n; e.title = `${b.n} of this band's items wait on this`; }
-  else { e.style.removeProperty("--share"); delete e.dataset.n; e.removeAttribute("title"); }
+  if (share) { e.style.setProperty("--share", b.share); e.style.setProperty("--off", b.off); e.dataset.n = b.n; e.title = `${b.n} of this band's items wait on this`; }
+  else { e.style.removeProperty("--share"); e.style.removeProperty("--off"); delete e.dataset.n; e.removeAttribute("title"); }
   return e;
 }
 // Pills and "+N" notes are redrawn whole with each drawing, like "+N more".
 function drawMarks(L) {
   for (const m of stage.querySelectorAll(".more, .pill")) m.remove();
-  for (const m of L.more) { const d = make("div", "more", m.hidden ? `+${m.n} hidden` : `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
+  for (const m of L.more) { const d = make("div", "more", m.short ? `+${m.n}` : m.hidden ? `+${m.n} hidden` : `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
   for (const p of L.pills) {
-    const d = itemLook(make("div"), p.it, "pill");
+    // A half is a pill with more of its title: the same shape, twice the room.
+    const d = itemLook(make("div", p.size === "half" ? "pill" : ""), p.it, p.size);
     d.style.width = p.w + "px"; d.style.height = p.h + "px"; put(d, p.x, p.y, p.w, p.h);
     stage.appendChild(d);
   }
