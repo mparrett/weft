@@ -1301,17 +1301,23 @@ function renderControls(raw) {
 // leaves the box open for the next pick.
 // Matching for the finder: a word that occurs in the text scores by how early
 // and whether it starts a word; failing that, its letters in order within the
-// title score by how tightly they sit ("pgsw" finds "past-swipe"). Every word
+// title score by how tightly they sit ("pstsw" finds "past-swipe"). Every word
 // typed must match; -1 is no match.
 function matchWord(w, primary, rest) {
   const i = primary.indexOf(w);
   if (i >= 0) return 100 - Math.min(i, 40) + (i === 0 || /[^a-z0-9]/.test(primary[i - 1]) ? 30 : 0);
   if (rest.includes(w)) return 50;
-  let at = -1, first = -1;
-  for (const ch of w) { at = primary.indexOf(ch, at + 1); if (at < 0) return -1; if (first < 0) first = at; }
-  const span = at - first + 1;
-  // Letters scattered across a long title match almost anything; only a tight run counts.
-  return span <= w.length * 3 + 2 ? 40 - (span - w.length) : -1;
+  // The tightest run: from each place the first letter occurs, the nearest
+  // following letters in order. Letters scattered across a long title match
+  // almost anything, so only a tight run counts.
+  let best = Infinity;
+  for (let first = primary.indexOf(w[0]); first >= 0; first = primary.indexOf(w[0], first + 1)) {
+    let at = first;
+    for (let k = 1; k < w.length && at >= 0; k++) at = primary.indexOf(w[k], at + 1);
+    if (at < 0) break;
+    best = Math.min(best, at - first + 1);
+  }
+  return best <= w.length * 3 + 2 ? 40 - (best - w.length) : -1;
 }
 function matchScore(words, primary, rest) {
   let total = 0;
@@ -1375,7 +1381,12 @@ const finder = (() => {
         row.append(make("span", "k", c.kind), words.length ? marked(c.text, words) : make("span", "v", c.text), make("span", "c", c.n));
         row.title = c.v;
       }
-      row.onmousedown = ev => { ev.preventDefault(); cur = i; pick(); };
+      // Picked on click, not mousedown: an item closes the finder, and closed
+      // on mousedown the click a tap fires next would land on whatever lies
+      // under it (another item's row on the phone). mousedown only keeps the
+      // focus in the input.
+      row.onmousedown = ev => ev.preventDefault();
+      row.onclick = () => { cur = i; pick(); };
       list.appendChild(row);
     });
     list.querySelector(".cur")?.scrollIntoView({ block: "nearest" });
