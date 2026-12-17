@@ -89,6 +89,20 @@
          transition: opacity .5s; }
   .bar::before { content:""; position:absolute; inset:0; border-radius:4px; background:inherit; transform-origin:50% 100%; transition: transform .5s ease-in-out; }
   .bar.open { background:transparent; }
+  /* A folded band's bar: an outline the band's height, filled from the bottom to
+     the share of its hidden items that wait on this column, with their count. */
+  .bar.share { background:transparent; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--fc) 45%, transparent); }
+  .bar.share::before { top:auto; height:max(5px, calc(var(--share) * 100%)); background:var(--fc); }
+  .bar.share::after { content:attr(data-n); position:absolute; left:12px; bottom:-1px; font:10px system-ui, sans-serif; color:var(--fc); }
+  .bar.share.open::after { opacity:.45; }
+  /* A folded band's items, one pill each in the owner's hue: the title's start and the short id. */
+  .pill { position:absolute; left:0; top:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center;
+          border-radius:999px; overflow:hidden; cursor:pointer; font-size:10px; line-height:1.15; color:var(--ink); white-space:nowrap;
+          background:color-mix(in srgb, var(--c) 22%, var(--panel)); box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--c) 70%, transparent); }
+  .pill i { font-style:normal; font-size:8.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  body.compact .pill i { display:none; }
+  .pill:hover { filter:brightness(1.12); }
+  .pill.dim { opacity:.3; }
   .bar.open::before { background:var(--fc); transform: rotate(-90deg); opacity:.45; }
   /* Agents and people: plain rounded blocks; a quiet one fades. */
   .depot { position:absolute; left:0; top:0; width:130px; height:40px; border-radius:12px; z-index:2; padding:4px 10px;
@@ -446,7 +460,10 @@ function banded(lanes, cols) {
   const fold = foldedBands(), all = fold.has("*"), out = [];
   for (const [band, ls] of bands) {
     if (all || fold.has(band)) {
-      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length,
+      // How many of the band's items wait on each of its columns, for the share bars.
+      const counts = {};
+      for (const l of ls) for (const f of l.waits) counts[f] = (counts[f] || 0) + l.items.length;
+      out.push({ key: "band\u0001" + band, band, items: [], folded: n(ls), lanes: ls.length, hidden: ls.flatMap(l => l.items), counts,
         waits: [...new Set(ls.flatMap(l => l.waits))], raw: [...new Set(ls.flatMap(l => l.raw || l.waits))] });
     } else out.push(...sortLanes(ls, cols, lanes));
   }
@@ -646,17 +663,27 @@ const agentIdx = {};
 const hueOf = id => id && id.startsWith("user:") ? "var(--user)" : agentIdx[id] != null ? hueAt(agentIdx[id]) : "var(--faint)";
 
 function layout(snap, G) {
-  const L = { cars: {}, heads: {}, bars: {}, items: {}, more: [] };
+  const L = { cars: {}, heads: {}, bars: {}, items: {}, more: [], pills: [] };
   snap.columns.forEach((c, i) => L.heads[c.fact] = { x: G.col(i), c });
   snap.lanes.forEach((lane, r) => {
     const y = G.row(r);
-    for (const f of lane.waits) if (L.heads[f]) L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f, raw: lane.raw || lane.waits };
+    for (const f of lane.waits) if (L.heads[f]) L.bars[lane.key + "\u0000" + f] = { x: L.heads[f].x, y, fact: f, raw: lane.raw || lane.waits,
+      ...(lane.hidden ? { n: lane.counts[f] || 0, share: (lane.counts[f] || 0) / lane.folded } : {}) };
+    // A folded band's items, as pills back from the gate, as far as they fit.
+    if (lane.hidden) {
+      const PH = BAR - 4, PW = Math.max(PH + 6, compact() ? 40 : 46), gap = 6;
+      const room = G.GATE - 16 - (G.WEST + 14), fit = Math.max(1, Math.floor((room + gap) / (PW + gap)));
+      const shown = lane.hidden.length > fit ? lane.hidden.slice(0, fit - 1) : lane.hidden;
+      shown.forEach((it, i) => L.pills.push({ it, x: G.GATE - 16 - PW / 2 - i * (PW + gap), y, w: PW, h: PH }));
+      if (shown.length < lane.hidden.length) L.more.push({ x: G.GATE - 16 - shown.length * (PW + gap) - 62, y: y - 8, n: lane.hidden.length - shown.length, hidden: true });
+    }
     lane.items.forEach((it, i) => {
       // Past the third car a lane piles up; the pile is counted, not spread out.
       const pile = Math.max(0, i - (QUEUE - 1));
       L.cars[it.id] = { x: G.qx(i) - pile * 4, y: y - pile * 3 * ROW / 52, zone: "queue" }; L.items[it.id] = it;
     });
     if (lane.items.length > QUEUE) L.more.push({ x: G.WEST + 4, y: y - ROW / 2, n: lane.items.length - QUEUE + 1 });
+    for (const it of lane.hidden || []) L.items[it.id] = it;
   });
   snap.ready.forEach((it, k) => { L.cars[it.id] = { x: k % RCOLS ? G.READY2 : G.READY, y: G.row(Math.floor(k / RCOLS)), zone: "ready" }; L.items[it.id] = it; });
   for (const d of snap.doing) d.items.forEach((it, i) => {
@@ -791,11 +818,30 @@ function headEl(c, G, settled) {
   if (settled) e.title += `\nmade true by ${short(settled.by)}${settled.for_user ? " for " + short(settled.for_user) : ""}`;
   return e;
 }
-function barEl(key, fact, color) {
+function barEl(key, fact, color, b) {
   let e = el["bar\u0000" + key];
   if (!e) { e = el["bar\u0000" + key] = make("div", "bar"); e.style.opacity = 0; stage.appendChild(e); }
   e.dataset.fact = fact; e.style.setProperty("--fc", color);
+  // A folded band's bar says how many of its items wait here, not just that some do.
+  const share = b && b.share != null;
+  e.classList.toggle("share", share);
+  if (share) { e.style.setProperty("--share", b.share); e.dataset.n = b.n; e.title = `${b.n} of this band's items wait on this`; }
+  else { e.style.removeProperty("--share"); delete e.dataset.n; e.removeAttribute("title"); }
   return e;
+}
+// Pills and "+N" notes are redrawn whole with each drawing, like "+N more".
+function drawMarks(L) {
+  for (const m of stage.querySelectorAll(".more, .pill")) m.remove();
+  for (const m of L.more) { const d = make("div", "more", m.hidden ? `+${m.n} hidden` : `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
+  for (const p of L.pills) {
+    const it = p.it, d = make("div", "pill");
+    d.append(it.title.replace(/^[^\p{L}\p{N}#]+/u, "").slice(0, 7), make("i", "", it.id.slice(0, 6)));
+    d.style.setProperty("--c", hueOf((it.lease && it.lease.holder) || it.owner));
+    d.style.width = p.w + "px"; d.style.height = p.h + "px"; put(d, p.x, p.y, p.w, p.h);
+    d.dataset.id = it.id; d.title = it.title;
+    d.onclick = ev => { ev.stopPropagation(); setHashes({ sel: [it.id], actor: [] }); };
+    stage.appendChild(d);
+  }
 }
 // A click on an actor focuses it: its items stay bright, the rest dim, and the
 // panel lists them. An agent's items are its own; a person's are the ones that
@@ -812,6 +858,7 @@ function actorItems(raw, id) {
 function applyFocus(raw) {
   const id = focusOf(), on = id && raw ? new Set(actorItems(raw, id).map(i => i.id)) : null;
   for (const [k, e] of Object.entries(el)) if (k.startsWith("car\u0000")) e.classList.toggle("dim", !!on && !on.has(k.slice(4)));
+  for (const e of stage.querySelectorAll(".pill")) e.classList.toggle("dim", !!on && !on.has(e.dataset.id));
   for (const e of stage.querySelectorAll(".depot")) e.classList.toggle("sel", e.dataset.id === id);
 }
 function depotEl(a, G) {
@@ -840,8 +887,8 @@ function paint(snap, G) {
   const L = layout(snap, G);
   for (const a of snap.agents) if (depotRow[a.id] != null) depotEl(a, G);
   for (const h of Object.values(L.heads)) { const e = headEl(h.c, G); e.style.transform = `translate(${h.x}px, ${TOP - 36}px)`; e.style.opacity = ""; }
-  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c)); put(e, b.x, b.y, 8, BAR); e.style.opacity = ""; }
-  for (const m of L.more) { const d = make("div", "more", `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
+  for (const [k, b] of Object.entries(L.bars)) { const e = barEl(k, b.fact, factColor(L.heads[b.fact].c), b); put(e, b.x, b.y, 8, BAR); e.style.opacity = ""; }
+  drawMarks(L);
   for (const [id, p] of Object.entries(L.cars)) { const e = carEl(L.items[id]); put(e, p.x, p.y, CW, CH); e.style.opacity = 1; pos[id] = p; }
   summary(snap);
   return L;
@@ -957,7 +1004,7 @@ async function transition(prev, next) {
     if (!P.heads[f]) requestAnimationFrame(() => e.style.opacity = "");
   }
   for (const [k, b] of Object.entries(N.bars)) {
-    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c)); if (P.bars[k]) e.style.transition = glide; e.classList.remove("open"); put(e, b.x, b.y, 8, BAR);
+    const e = barEl(k, b.fact, factColor(N.heads[b.fact].c), b); if (P.bars[k]) e.style.transition = glide; e.classList.remove("open"); put(e, b.x, b.y, 8, BAR);
     requestAnimationFrame(() => e.style.opacity = "");
   }
   // 3. Items drive to where the new snapshot puts them; finished ones leave along the top.
@@ -1006,8 +1053,7 @@ async function transition(prev, next) {
   for (const [k, e] of Object.entries(el)) if (e.style.opacity === "0") { e.remove(); delete el[k]; }
   for (const k of Object.keys(pos)) if (!N.cars[k]) delete pos[k];
   for (const [id, p] of Object.entries(N.cars)) pos[id] = p;
-  for (const m of stage.querySelectorAll(".more")) m.remove();
-  for (const m of N.more) { const d = make("div", "more", `+${m.n} more`); d.style.transform = `translate(${m.x}px, ${m.y}px)`; stage.appendChild(d); }
+  drawMarks(N);
   summary(next);
   drawn = { snap: nextRaw, G, dims: need };
   window.onresize = () => fit(G);
