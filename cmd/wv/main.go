@@ -79,6 +79,7 @@ func init() {
 		"adopt":    {"take over what an earlier session of yours owned", cmdAdopt},
 		"mine":     {"what you are doing, what is ready for you, what you wait on", cmdMine},
 		"waiting":  {"what is waiting on you: your unmet facts, most-releasing first", cmdWaiting},
+		"watch":    {"print items as they change, until stopped", cmdWatch},
 		"who":      {"who can make a fact true, and who is waiting on it", cmdWho},
 		"orphans":  {"waited-on facts that nobody can make true", cmdOrphans},
 		"observe":  {"check GitHub now for the facts items are waiting on", cmdObserve},
