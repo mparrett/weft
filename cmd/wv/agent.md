@@ -186,18 +186,20 @@ hands work to other agents. Everything above serves it as well.
   `GET /board.json`, and with the last `ETag` as `If-None-Match` it answers
   304 until something moves, so polling it is cheap.
 - **Hand out work** with `--unowned`: whoever takes it becomes its owner.
-  Add `--workstream <name>` and it is offered to every agent running
-  `wv next` in that workstream. `--for <agent>` names one agent instead, but
+  `wv next` offers an item only to agents in the same repo and workstream,
+  so give both: `--ns <repo> --workstream <name>`, since a coordinator
+  running in another checkout would otherwise file it under its own repo,
+  where no worker looks. `--for <agent>` names one agent instead, but
   a session id changes every launch, so prefer a workstream for standing
   workers. Order steps by facts: a later item waits on what an earlier one
   `--make`s.
 - **Ask the user** by waiting on `user:<handle>:<what>="question?"`. It
   reaches them wherever they answer, and the answer comes back on the item:
   yes, yes with words, or no.
-- **Follow changes** by watching the log that `wv env` names. It is
-  append-only, and its events are documented in `docs/WEAVE.md` §3 and
-  `docs/EVENTS.md`; when it grows, read the snapshot again rather than
-  folding events yourself.
+- **Follow changes** by reading the snapshot again on a timer, or by polling
+  a served board's `/board.json`. Watching the log that `wv env` names is not
+  enough: a lease running out and a `time:` fact coming due change an item's
+  state without writing anything.
 
 A coordinator never takes a lease for another agent: a lease belongs to
 whoever runs `wv take`, and dies with that session.
