@@ -175,6 +175,35 @@ else **ready**.
 Every read takes `--json`. Flags may follow positionals. An id may be any
 unambiguous prefix.
 
+## Coordinating other agents
+
+A coordinator does little of the work itself: it keeps the user informed and
+hands work to other agents. Everything above serves it as well.
+
+- **Read the state** with `wv board --json`, one snapshot of every item with
+  its derived state and waits (its shape is in `docs/WEAVE.md` §5), or with
+  any read's `--json`. A served board (`wv board --serve`) answers
+  `GET /board.json`, and with the last `ETag` as `If-None-Match` it answers
+  304 until something moves, so polling it is cheap.
+- **Hand out work** with `--unowned`: whoever takes it becomes its owner.
+  `wv next` offers an item only to agents in the same repo and workstream,
+  so give both: `--ns <repo> --workstream <name>`, since a coordinator
+  running in another checkout would otherwise file it under its own repo,
+  where no worker looks. `--for <agent>` names one agent instead, but
+  a session id changes every launch, so prefer a workstream for standing
+  workers. Order steps by facts: a later item waits on what an earlier one
+  `--make`s.
+- **Ask the user** by waiting on `user:<handle>:<what>="question?"`. It
+  reaches them wherever they answer, and the answer comes back on the item:
+  yes, yes with words, or no.
+- **Follow changes** by reading the snapshot again on a timer, or by polling
+  a served board's `/board.json`. Watching the log that `wv env` names is not
+  enough: a lease running out and a `time:` fact coming due change an item's
+  state without writing anything.
+
+A coordinator never takes a lease for another agent: a lease belongs to
+whoever runs `wv take`, and dies with that session.
+
 ## Exit codes
 
 | Code | Meaning |
