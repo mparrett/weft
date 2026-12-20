@@ -196,10 +196,14 @@ hands work to other agents. Everything above serves it as well.
 - **Ask the user** by waiting on `user:<handle>:<what>="question?"`. It
   reaches them wherever they answer, and the answer comes back on the item:
   yes, yes with words, or no.
-- **Follow changes** by reading the snapshot again on a timer, or by polling
-  a served board's `/board.json`. Watching the log that `wv env` names is not
-  enough: a lease running out and a `time:` fact coming due change an item's
-  state without writing anything.
+- **Follow changes** with `wv watch --json`: one line per item that
+  changes, with its state before and after, the facts that just landed or
+  were declined, and the item itself. It also catches what changes with no
+  write, a lease running out or a `time:` fact coming due, which watching the
+  log would miss. `wv watch --json --count 1 --timeout 10m` waits for the
+  next change, or ten minutes, and returns. Run it again with
+  `--since <at>`, the `at` of the last line you got, or a change that lands
+  in between is never reported. Watching renews your own leases.
 
 A coordinator never takes a lease for another agent: a lease belongs to
 whoever runs `wv take`, and dies with that session.
