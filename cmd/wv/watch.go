@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mparrett/weft/internal/event"
 	"github.com/mparrett/weft/internal/weave"
 )
 
@@ -129,6 +130,7 @@ func cmdWatch(e *env, args []string) int {
 	nsFlag := fs.String("ns", "", "only items in this `repo`")
 	initial := fs.Bool("initial", false, "first print every open item once, as new")
 	count := fs.Int("count", 0, "stop after this many changes (0: never)")
+	sinceAt := fs.String("since", "", "report what changed after this `at` (a line's at), not only from now")
 	timeout := fs.Duration("timeout", 0, "stop after this long, changes or not (0: never)")
 	asJSON := fs.Bool("json", false, "one JSON object per line")
 	if code, ok := parseFlags(e, fs, args); !ok {
@@ -142,6 +144,19 @@ func cmdWatch(e *env, args []string) int {
 		fmt.Fprintln(e.stderr, "wv watch: --every must be positive, --count and --timeout not negative")
 		return exitUsage
 	}
+	var since *time.Time
+	if *sinceAt != "" {
+		if *initial {
+			fmt.Fprintln(e.stderr, "wv watch: --since and --initial are two different starting points; give one")
+			return exitUsage
+		}
+		t, err := time.Parse(time.RFC3339Nano, *sinceAt)
+		if err != nil {
+			fmt.Fprintf(e.stderr, "wv watch: --since wants a time like a line's at (%s): %v\n", stampNano(e.now()), err)
+			return exitUsage
+		}
+		since = &t
+	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
@@ -151,13 +166,14 @@ func cmdWatch(e *env, args []string) int {
 		defer t.Stop()
 		deadline = t.C
 	}
-	return watchLoop(e, watchOpts{every: *every, ns: *nsFlag, initial: *initial, count: *count, json: *asJSON}, stop, deadline)
+	return watchLoop(e, watchOpts{every: *every, ns: *nsFlag, initial: *initial, since: since, count: *count, json: *asJSON}, stop, deadline)
 }
 
 type watchOpts struct {
 	every   time.Duration
 	ns      string
 	initial bool
+	since   *time.Time
 	count   int
 	json    bool
 }
@@ -165,17 +181,36 @@ type watchOpts struct {
 func watchLoop(e *env, o watchOpts, stop <-chan os.Signal, deadline <-chan time.Time) int {
 	prev := map[string]itemJSON{}
 	first, printed := true, 0
+	if o.since != nil {
+		// The state as it was then, folded from the events up to it, is the
+		// baseline, so what changed between two watches is not lost. It is
+		// taken a little early: an event stamped just before a look can be
+		// written just after it. A change may then be reported twice, never
+		// missed.
+		items, _, err := watchItems(e, o.ns, o.since.Add(-sinceSlack))
+		if err != nil {
+			return fail(e, exitStore, o.json, err)
+		}
+		watchDiff(prev, items, "")
+		first = false
+	}
 	tick := time.NewTicker(o.every)
 	defer tick.Stop()
 	for {
 		// GitHub is asked at most once per freshness window, as before any
 		// read; without it a pr: fact would only land when someone else looked.
 		_, _ = e.observe(false)
-		items, st, err := watchItems(e, o.ns)
+		// Watching is being present: renew our own leases as any wv call
+		// does. It writes only once a lease is partly used up.
+		e.touch()
+		// The time is read before the log, so a line never claims to have
+		// seen more than this look did.
+		now := e.now()
+		items, st, err := watchItems(e, o.ns, now)
 		if err != nil {
 			return fail(e, exitStore, o.json, err)
 		}
-		at := stamp(e.now())
+		at := stampNano(now)
 		evs := watchDiff(prev, items, at)
 		if first {
 			first = false
@@ -214,16 +249,34 @@ func watchLoop(e *env, o watchOpts, stop <-chan os.Signal, deadline <-chan time.
 	}
 }
 
-func watchItems(e *env, ns string) ([]itemJSON, *weave.State, error) {
+// sinceSlack is how far before --since the baseline is taken.
+const sinceSlack = 2 * time.Second
+
+// stampNano is the snapshot's time format: UTC, nine-digit fraction, so a
+// line's at keeps its precision and can be handed back as --since.
+func stampNano(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
+
+// watchItems is every item as of now, folded from the events stamped up to
+// now: for the present that is the whole log, for a --since baseline the log
+// as it stood then.
+func watchItems(e *env, ns string, now time.Time) ([]itemJSON, *weave.State, error) {
 	sto, _, err := openStore()
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := e.foldState(sto.Fold)
+	st, err := e.foldState(func(apply func(event.Event) error) error {
+		return sto.Fold(func(ev event.Event) error {
+			if at, ok := ev["at"].(string); ok {
+				if t, err := time.Parse(time.RFC3339Nano, at); err == nil && t.After(now) {
+					return nil
+				}
+			}
+			return apply(ev)
+		})
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	now := e.now()
 	var out []itemJSON
 	for _, it := range st.Ordered() {
 		if ns != "" && it.NS != ns {

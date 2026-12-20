@@ -12,7 +12,7 @@ import (
 func look(t *testing.T, prev map[string]itemJSON, now time.Time) []watchEventJSON {
 	t.Helper()
 	e := &env{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, now: func() time.Time { return now }}
-	items, _, err := watchItems(e, "")
+	items, _, err := watchItems(e, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,5 +114,42 @@ func TestWatchRejectsBadFlags(t *testing.T) {
 		if code, _, _ := r.run(append([]string{"watch"}, args...)...); code != exitUsage {
 			t.Errorf("watch %v: exit %d, want usage", args, code)
 		}
+	}
+}
+
+// One watch at a time, as a coordinator runs it: a change that lands between
+// two of them is reported by the second, given the first's last at.
+func TestWatchSinceMissesNothingBetweenWatches(t *testing.T) {
+	scratch(t)
+	r := newRunner(t)
+	r.ok("register", "ship it", "--wait", "user:alex:ok")
+	r.ok("register", "other", "--wait", "user:alex:b")
+	out := r.ok("watch", "--json", "--initial", "--count", "1", "--every", "10ms")
+	var last watchEventJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &last); err != nil {
+		t.Fatal(err)
+	}
+	// Lands while no watch is running.
+	t.Setenv("WEAVE_ACTOR", "user:alex")
+	r.ok("answer", "user:alex:ok")
+	t.Setenv("WEAVE_ACTOR", "claude:s1")
+
+	// Without --since the change is the new baseline, and nothing is said.
+	if code, out, _ := r.run("watch", "--json", "--count", "1", "--every", "10ms", "--timeout", "100ms"); code != exitOK || out != "" {
+		t.Fatalf("a watch with no --since should start from now: %q", out)
+	}
+	out = r.ok("watch", "--json", "--since", last.At, "--count", "1", "--every", "10ms", "--timeout", "5s")
+	var ev watchEventJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &ev); err != nil {
+		t.Fatalf("%v: %q", err, out)
+	}
+	if ev.Item.Title != "ship it" || ev.To != "doing" {
+		t.Errorf("--since should report the answer that landed between watches: %+v", ev)
+	}
+	if code, _, _ := r.run("watch", "--since", "yesterday"); code != exitUsage {
+		t.Errorf("a bad --since should be a usage error, got %d", code)
+	}
+	if code, _, _ := r.run("watch", "--since", last.At, "--initial"); code != exitUsage {
+		t.Errorf("--since with --initial should be a usage error, got %d", code)
 	}
 }

@@ -343,7 +343,7 @@ wv board [--json | --lanes] [-o file] [--since duration]
 wv board --serve [--addr host:port] [--since duration] [--answer [--whois LOGIN=HANDLE]...]
 wv ls [--all] [--state s] [--ns repo]
 wv show <item>
-wv watch [--json] [--ns repo] [--initial] [--count n] [--timeout duration] [--every duration]
+wv watch [--json] [--ns repo] [--initial | --since at] [--count n] [--timeout duration] [--every duration]
 wv env
 wv help agent
 ```
@@ -358,9 +358,14 @@ object per line: `at`, `from` (empty for an item first seen), `to`,
 `changes` (`new`, `state`, `owner`, `holder`, `waits`, `met`, `declined`), the
 facts newly `met` and `declined`, and the `item` as `wv ls --json` prints it.
 By default the first look is a baseline and prints nothing; `--initial` prints
-every open item then, as new. `--count n` stops after n lines and `--timeout`
-after a time, so `wv watch --json --count 1 --timeout 10m` waits for the next
-change and no longer. A reader that stops reading should use `--count`: a
+every open item then, as new. `--since <at>` takes the baseline from the log as
+it stood at that time instead (a little before it, so a change may repeat but
+is never lost), which is how a run picks up where the last one's last line
+left off. `--count n` stops after n lines and `--timeout` after a time, so
+`wv watch --json --count 1 --timeout 10m --since <at>` waits for the next
+change and no longer. A line's `at` is UTC with a nine-digit fraction, taken
+before the look read the log. Watching counts as a call: it renews the
+watcher's own leases, as any `wv` call does. A reader that stops reading should use `--count`: a
 closed pipe is only noticed at the next line written, as with any command.
 
 - `register` takes no lease unless `--take`, which cannot be combined with

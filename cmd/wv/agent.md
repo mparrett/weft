@@ -201,7 +201,9 @@ hands work to other agents. Everything above serves it as well.
   were declined, and the item itself. It also catches what changes with no
   write, a lease running out or a `time:` fact coming due, which watching the
   log would miss. `wv watch --json --count 1 --timeout 10m` waits for the
-  next change, or ten minutes, and returns.
+  next change, or ten minutes, and returns. Run it again with
+  `--since <at>`, the `at` of the last line you got, or a change that lands
+  in between is never reported. Watching renews your own leases.
 
 A coordinator never takes a lease for another agent: a lease belongs to
 whoever runs `wv take`, and dies with that session.

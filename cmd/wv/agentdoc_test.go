@@ -77,7 +77,7 @@ func TestSnippetFlagsAllExist(t *testing.T) {
 		"--ask": "wait", "--ttl": "take", "--peek": "next", "--for-user": "assert,answer", "--on": "waiting", "--no": "answer",
 		"--all": "ls", "--state": "ls", "--ns": "ls,register,next", "--workstream": "register,next",
 		"--json": "ls,show,mine,waiting,who,orphans,observe,board,env,next,watch", "--serve": "board",
-		"--count": "watch", "--timeout": "watch",
+		"--count": "watch", "--timeout": "watch", "--since": "watch,board",
 	}
 	seen := map[string]bool{}
 	for _, m := range flagRE.FindAllStringSubmatch(agentDoc, -1) {
