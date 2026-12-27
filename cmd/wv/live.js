@@ -78,7 +78,7 @@
       if (!mine(fact)) continue;
       if (sent.has(fact)) { settle(w, fact, sent.get(fact)); continue; }
       const box = el("div", "answer");
-      const ta = el("textarea"); ta.rows = 2; ta.placeholder = "your answer (a no needs one)";
+      const ta = el("textarea"); ta.rows = 2; ta.placeholder = "a note, sent with a yes or a no (a no needs one)";
       const was = drafts.get(fact);
       ta.value = was ? was.text : "";
       // Focus is remembered from the box itself, not from typing: a box clicked
@@ -86,9 +86,13 @@
       // fires blur; only a blur that leaves the box on the page means the
       // person moved on, so it is judged once the redraw is done.
       const keep = () => drafts.set(fact, { text: ta.value, focus: document.activeElement === ta, at: ta.selectionStart });
-      ta.oninput = keep; ta.onfocus = keep; ta.onselect = keep; ta.onkeyup = keep;
+      ta.oninput = () => { keep(); label(); }; ta.onfocus = keep; ta.onselect = keep; ta.onkeyup = keep;
       ta.onblur = () => setTimeout(() => { if (ta.isConnected) { const d = drafts.get(fact); if (d) d.focus = false; } }, 0);
       const yes = el("button", "yes", "yes"), no = el("button", "no", "no"), msg = el("span", "msg");
+      // The titles below never show on a phone, so the button itself says the
+      // note goes along with a yes.
+      const label = () => { yes.textContent = ta.value.trim() ? "yes, with note" : "yes"; };
+      label();
       yes.title = "the fact becomes true; what you typed goes to whoever asked (⌘↩)";
       no.title = "decline: the fact stays not true, and the item goes back to its owner with your reason";
       const send = async declining => {
